@@ -27,8 +27,9 @@ How it works and what did not: [FINDINGS.md](FINDINGS.md).
 | | |
 |---|---|
 | Tested | LG OLED65G6PSA, webOS 26 (11.2.0), firmware 43.21.98, Homebrew Channel root; soundbar LG S80TR on eARC |
-| Passthrough | In an app (HTML5 video, as Jellyfin web clients play MKV): the soundbar shows Dolby Atmos for TrueHD Atmos, DTS:X for DTS:X, DTS Audio for DTS-HD MA and DTS core, within one to three seconds; pause, resume and seek keep it |
-| Decoding | In an app with digital output Auto: eARC carries 6-channel LPCM, TrueHD and DTS-HD MA heard; earlier also with WOW Orchestra |
+| Passthrough | In an app (HTML5 video, as Jellyfin web clients play MKV): the S80TR reports receiving Dolby Atmos for TrueHD Atmos, DTS:X for DTS:X, DTS Audio for DTS-HD MA and DTS core, within one to three seconds; pause, resume and seek keep it |
+| Decoding | In an app with digital output Auto: eARC carries 6-channel LPCM, the S80TR reports PCM, TrueHD and DTS-HD MA heard; earlier also with WOW Orchestra |
+| How | `tests/tv-play.sh`: the format the soundbar receives as it reports it over LG's network protocol (`tests/soundbar.py`), the eARC output type, and a microphone recording matched against the clip |
 | Not covered | DTS-UHD (DTS:X Profile 2); TrueHD in MP4 (LG's qtdemux gives `audio/x-gst-fourcc-mlpa`); streams the server remuxes to HLS |
 | Requires | root; 32-bit ARM userland (soft-float ABI); glibc ≥ 2.34, GLib ≥ 2.56, GStreamer ≥ 1.18 |
 
@@ -59,7 +60,9 @@ is kept on upgrade), the log is `/tmp/earcpass.log`. `sh uninstall.sh` from the 
 removes everything.
 
 For passthrough set the TV's sound output to the eARC device and the digital sound output to Pass
-Through. In the app, let TrueHD and DTS play directly: in Litefin set TrueHD and DTS to enabled.
+Through, and keep it there: LG resets it to Pass Through at every boot anyway, and the TV's own
+Dolby formats (AC3, E-AC3) also pass through with it. With Auto the plugin decodes, because the TV
+then re-encodes to Dolby MAT itself. In the app, let TrueHD and DTS play directly: in Litefin set TrueHD and DTS to enabled.
 
 ## Build
 
