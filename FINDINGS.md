@@ -65,6 +65,13 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
   that follows reaches the soundbar as PCM instead of Dolby Audio. A decoder that comes in after
   that is in the middle of the playback: eARC switches to TrueHD mode but the soundbar stays on
   PCM, as with a switch of the sound settings to passthrough.
+- Level, measured with a microphone at a fixed soundbar volume: after the second change of audio
+  track in a playback the sound is 7–10 dB quieter until the playback ends, also between the TV's
+  own E-AC3 and AC-3 tracks. After a switch from the bitstream to PCM during a playback, the
+  decoded PCM was about 10 dB quieter in 4 of 5 runs, while the TV's own E-AC3 keeps its level
+  through the same change of the digital output. A playback decoded from the start was about
+  10 dB quieter in 2 of 6 runs of the same DTS core clip, with nothing different in the plugin's
+  log; the plugin's FFmpeg decodes that clip on the TV at the same levels as FFmpeg on x86.
 
 ## Dead ends
 
