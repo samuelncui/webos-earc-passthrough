@@ -28,7 +28,9 @@ marked as such.
 - `Sndout EARC Outputtype` is `[?, codec, channels, 0, mixed]`; codec 1 PCM, 2 AC3, 5 E-AC3,
   6 TrueHD (MAT), 7 Dolby MAT from PCM (Auto). With digital output Pass Through, a report of
   `truehd` (8 channels) under the pipeline's id and ADEC resource puts eARC in `2,6,0,0,0`, and the
-  main output then goes to the receiver unmixed.
+  main output then goes to the receiver unmixed. With digital output Auto the same report gives
+  `2,7,0,0,1`: the TV decodes and re-encodes to Dolby MAT from the mixed PCM (as it does for its
+  own Dolby formats), so raw bursts would play as noise; the plugin decodes with Auto.
 - So the bursts go to LG's sink as 8-channel 16-bit PCM at 192 kHz, as Kodi sends them (caps
   `audio/x-raw, format=S16LE, acmod=0, es=true, codec-str=mat, clock-x4=true, data-rate=192000,
   data-channels=8, data-bps=16, rate=192000, channels=8`, `pcm-multi-ch` on), and the sink's new
