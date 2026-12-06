@@ -17,7 +17,7 @@ for its own formats, it picks the mode from the TV's sound settings when a playb
 - **Decoding to multichannel PCM** otherwise (WOW Orchestra, TV speakers, digital output Auto or
   PCM; with Auto the TV re-encodes Dolby input to Dolby MAT itself and offers no unmixed bitstream
   mode): FFmpeg decodes TrueHD (its lossless 5.1 presentation) and DTS (incl. DTS-HD MA) to
-  8-channel PCM for LG's sink, and eARC carries multichannel LPCM. This replaces
+  8-channel PCM for LG's sink, and eARC carries multichannel PCM. This replaces
   [webos-lghd](https://github.com/File48/webos-lghd), which it is derived from.
 
 How it works and what did not: [FINDINGS.md](FINDINGS.md).
@@ -28,7 +28,7 @@ How it works and what did not: [FINDINGS.md](FINDINGS.md).
 |---|---|
 | Tested | LG OLED65G6PSA, webOS 26 (11.2.0), firmware 43.21.98, Homebrew Channel root; soundbar LG S80TR on eARC |
 | Passthrough | In an app (HTML5 video, as Jellyfin web clients play MKV): the S80TR reports receiving Dolby Atmos for TrueHD Atmos, DTS:X for DTS:X, DTS Audio for DTS-HD MA and DTS core, within one to three seconds; pause, resume and seek keep it |
-| Decoding | In an app with digital output Auto: eARC carries 6-channel LPCM, the S80TR reports PCM, TrueHD and DTS-HD MA heard; earlier also with WOW Orchestra |
+| Decoding | In an app with digital output Auto: the S80TR reports PCM (6 channels on eARC), TrueHD and DTS-HD MA heard; earlier also with WOW Orchestra |
 | How | `tests/tv-play.sh`: the format the soundbar receives as it reports it over LG's network protocol (`tests/soundbar.py`), the eARC output type, and a microphone recording matched against the clip |
 | Not covered | DTS-UHD (DTS:X Profile 2); TrueHD in MP4 (LG's qtdemux gives `audio/x-gst-fourcc-mlpa`); streams the server remuxes to HLS |
 | Requires | root; 32-bit ARM userland (soft-float ABI); glibc ≥ 2.34, GLib ≥ 2.56, GStreamer ≥ 1.18 |

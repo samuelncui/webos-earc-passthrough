@@ -68,7 +68,7 @@ marked as such.
 ## WOW Orchestra (TV speakers + LG soundbar)
 
 - Internally `tv_speaker_external_arc_harmony`. The TV decodes and mixes with Dolby MS12; eARC
-  gets the full mix (Dolby input re-encoded as Dolby MAT 2.0 PCM, codec `7`; PCM input as LPCM),
+  gets the full mix (Dolby input re-encoded as Dolby MAT 2.0, codec `7`; PCM input as PCM),
   the TV speakers get the mix through LG's sound engine with a 3 kHz second-order high-pass: they
   add treble, not a separate centre or height channel. In this mode libumi treats Pass Through
   as Auto: no bitstream passthrough. The soundbar is told through LG CEC vendor commands
