@@ -12,6 +12,12 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
 - `matroskademux` gives TrueHD as `audio/x-true-hd, channels=8, rate=48000`, one access unit per
   buffer, and DTS as `audio/x-unknown, codec-id=A_DTS`, one frame per buffer. FFmpeg's spdif
   muxer needs one access unit per packet and a major sync before the first one.
+- LG's `tsdemux` exposes no TrueHD or DTS track from Blu-ray M2TS: the player picks an AC-3 track
+  or plays no sound. In LG's published source (webOS 25) the Blu-ray TrueHD case is compiled out
+  ("until we have ability to decode this codec") and DTS needs a build switch plus the
+  `dts-support` property, which LG's player (libpf) sets only for some apps; for the Blu-ray DTS
+  types only the core substream (0x71) passes. libpf also handles elements named `tsdemux*`
+  specially (streaming mode, the duration of HTTP files from its own probe).
 - The resource manager binds the pipeline's `audiosink` to an audio decoder port (ADEC0/1,
   property `index`); the audio service connects that port to the main output when the playback
   starts.
@@ -26,18 +32,31 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
 
 - `Sndout EARC Outputtype` is `[?, codec, channels, 0, mixed]`; codec 1 PCM, 2 AC3, 5 E-AC3,
   6 TrueHD (MAT), 7 Dolby MAT from PCM. With digital output Pass Through, a `truehd` report
-  (8 channels) under the pipeline's id and ADEC resource puts eARC in `2,6,0,0,0`: the main output
-  goes to the receiver unmixed. With Auto the same report gives `2,7,0,0,1`: the TV re-encodes the
-  mixed PCM to Dolby MAT, as it does for its own Dolby formats, so there is no unmixed mode.
-- In the unmixed mode, 8-channel 16-bit PCM at 192 kHz through LG's sink reaches the receiver
-  bit-exact once the sink's sample rate converter (`/proc/aaudio/instances/<uid>` →
-  `.../srcbin/`) is set to 192 kHz, 8 channels, 16 bit in and out (`PCMCVT_SET_ALLFMT` through
-  `/dev/lg/audio_uimc`), with Kodi's caps (`audio/x-raw, format=S16LE, acmod=0, es=true,
+  (8 channels) under the pipeline's id and ADEC resource puts eARC in `2,6,0,0,0`; with Auto the
+  same report gives `2,7,0,0,1`: the TV re-encodes the mixed PCM to Dolby MAT, as it does for its
+  own Dolby formats. The kernel shows the same in `/proc/lgtv-driver/audio/sndout` (`[EARC]`
+  `Codec_type`, `Mix_option`). The ALSA driver sends no control events when it changes.
+- LG's sink (GstLgAudioRender) has two renderer inputs: PCM (`appsrc`) and bypass
+  (`bypass_appsrc`). The DSP's module graph (`/proc/aaudio/dot_module_connection`) shows where
+  they go: the PCM input through a sample rate converter, SOLA, lip sync and the mixer to the TV's
+  outputs; the bypass input through a rate module, a sample rate converter, lip sync, a delay and
+  the `bypass` module to eARC, when eARC is in a bitstream mode.
+- 8-channel 16-bit PCM at 192 kHz with Kodi's caps (`audio/x-raw, format=S16LE, acmod=0, es=true,
   codec-str=mat, clock-x4=true, data-rate=192000, data-channels=8, data-bps=16, rate=192000,
-  channels=8`) and `pcm-multi-ch` on. The sink creates two converters; only the newest may be
-  configured (as Kodi does).
-- LG's pipeline reports its codec again when the playback starts; each switch of the eARC mode
-  reroutes the output and resets the converter. Outside the unmixed mode the bursts play as noise.
+  channels=8`) goes to the bypass input and reaches the receiver bit-exact once the converter on
+  that path is set to 192 kHz, 8 channels, 16 bit in and out (`PCMCVT_SET_ALLFMT` through
+  `/dev/lg/audio_uimc`). The sink announces its inputs to the renderer with the first buffer after
+  its caps; with `pcm-multi-ch` on it announces only the PCM input, so it must be off for that
+  buffer (and is on again after it, as in Kodi). The sink creates the inputs' converters with that
+  buffer. The bypass path's converter must be set before the link runs through it: set only after
+  eARC has switched, the receiver shows Dolby Audio instead of Dolby Atmos and DTS instead of
+  DTS:X. Each switch of the eARC mode reroutes the output and resets the converter; the bypass
+  path appears in the module graph once eARC is in TrueHD mode.
+- LG's pipeline reports its codec when the playback starts and resumes (`true-hd` for TrueHD,
+  `unknown` for DTS in Matroska); outside the unmixed mode the bursts play as noise.
+- What the receiver takes: arccontroller `getARCState` gives the TV's list (`earcCapability`, e.g.
+  `AAC, PCM, DD, DD+, MAT2PCM, TrueHD`: the TV leaves DTS out) and the receiver's own SADs
+  (`advancedEarcCapability`, with DTS, DTS-HD MA and DTS:X for the S80TR).
 - The S80TR needs one to three seconds to lock on Dolby Atmos or DTS:X after the link switches,
   and about one second after a pause or seek.
 
@@ -52,9 +71,15 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
   (`/proc/aaudio/dot_module_connection`): the receiver gets the decoded PCM. Restarting the
   renderer (caps `restart=true`) or reconnecting the port does not connect it, and a renderer
   restart makes LG's pipeline report `true-hd` again.
-- An application message `media-info` with the stream's id and `codec-name=truehd` (libpf
-  handles these, and drops them from elements named `decproxy...`) did not change the pipeline's
-  report.
+- Making LG's pipeline report `truehd` itself did not work: an application message `media-info`
+  with the stream's id and `codec-name=truehd` (libpf handles these, and drops them from elements
+  named `decproxy...`), and a `codec-name` field or the name `audio/x-truehd` in the stream's caps
+  (`gst_stream_set_caps`; libpf follows the collection's `stream-notify`) all left the report at
+  `true-hd`. The report is taken from the track info built when the stream collection arrives.
+- Switching to the bitstream in the middle of a playback: eARC switches and the bypass path's
+  converter is set, but the receiver gets PCM. Tried: new caps after PCM, caps marked
+  `restart=true` (the renderer does restart and reports its codec again), and setting the
+  converter as early as the sink creates it. Switching from the bitstream to PCM works.
 - Playback through the TV's media service without an app window (`com.webos.media/load`) has no
   focus: the pipeline reports no codec and its port has to be connected by hand. Results there
   differ from apps (E-AC3 Pass Through showed PCM at the receiver); test in an app.
@@ -79,3 +104,19 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
 - The S80TR reports the format it receives over LG's local control protocol (TCP 9741, AES with
   the fixed key and IV of the temescal library): `SPK_LIST_VIEW_INFO` → `s_audio_source`.
 - LG resets the digital sound output to Pass Through at every boot.
+
+## Related work
+
+- Kodi's webOS eARC passthrough ([xbmc/xbmc#30556](https://github.com/xbmc/xbmc/pull/30556)): Kodi
+  plays the audio through its own `appsrc ! audiosink` on a mixer port, registers and reports under
+  the Starfish media id (Starfish plays the video only, so nothing reports over it), sets the
+  converter, reads the receiver's formats from `getARCState`, decodes when passthrough goes away.
+  The link format and the converter setup here come from it.
+- [dts_restore_plus](https://github.com/josippapez/dts_restore_plus) (webOS 25): decoders inside
+  LG's pipeline; for DTS-HD/TrueHD to a receiver it labels its carrier as 8-channel PCM and on most
+  models needs a kernel module (`earc_route`) to force the bypass. Its rebuilt `tsdemux` (LG's
+  source with the Blu-ray TrueHD and DTS cases enabled) is the model for `earctsdemux`.
+- [native-jelly](https://github.com/sostk/native-jelly/pull/46) (webOS 6, native app): carries DTS
+  inside LG's Dolby Digital Plus passthrough by replacing the ES renderer writes; TrueHD and full
+  DTS-HD need a kernel module for an 8-channel link.
+

@@ -8,48 +8,81 @@ approaches that did not work, are in [FINDINGS.md](FINDINGS.md).
 LG's app playback runs in `starfish-media-pipeline` (`playbin3`): LG's demuxer, an audio decoder,
 then LG's audio sink (GstLgAudioRender), which the resource manager binds to an audio decoder port
 (ADEC0/1) of the DSP. There is no decoder for TrueHD or DTS. The element `earcpass`
-(`src/gstearcpass.c`) is registered with rank PRIMARY + 20 for `audio/x-true-hd`, `audio/x-dts`
-and Matroska's `A_TRUEHD`/`A_DTS`, so decodebin3 plugs it in as that decoder. It is installed
+(`src/gstearcpass.c`) is registered with rank PRIMARY + 20 for `audio/x-true-hd`, `audio/x-dts`,
+Matroska's `A_TRUEHD`/`A_DTS` and MP4's `audio/x-gst-fourcc-mlpa` (TrueHD), so decodebin3 plugs it
+in as that decoder. It is installed
 through a GStreamer registry overlay (`tv/gst-overlay.sh`, shared with webos-dovi-l5fix): LG's
 pipelines read only their registry file, so the overlay builds a copy that also lists the extra
 plugin directories, checks that no stock element was lost and bind-mounts it over LG's file; a boot
 hook applies it again at every boot.
 
+### Blu-ray M2TS
+
+LG's `tsdemux` has the Blu-ray TrueHD stream type compiled out and no DTS, so from M2TS the player
+gets an AC-3 track or no sound. `earctsdemux` (`scripts/build-tsdemux.sh`) is LG's own demuxer from
+its published webOS 25 source (GStreamer 1.24.0), patched: the TrueHD substream (0x72) is exposed,
+DTS is built in and on, and the Blu-ray DTS types keep both PES substreams (core 0x71 and the DTS-HD
+extension 0x72). Every name is changed (element, plugin, GTypes, debug categories) so it loads next
+to the stock plugin, and it ranks one above stock `tsdemux`, for 192-byte packets only: other
+transport streams (HLS segments, IPTV, recordings, most `.ts` files) stay with LG's demuxer and its
+live-stream handling, which this older source lacks. The Blu-ray stream types need the HDMV
+registration of BDAV streams anyway.
+
 ### Mode
 
-When the element goes to READY it reads the sound settings (settings service: `soundOutput`,
-`soundOutputDigital`) and the eARC switch (ALSA `Sndout EARC OnOff`). Sound to the external device
-only, digital output Pass Through and eARC on select the bitstream mode; anything else decodes.
-This mirrors when the TV passes its own formats through: with Auto it re-encodes to Dolby MAT and
-has no unmixed bitstream mode, with WOW Orchestra it mixes.
+The mode follows the TV's sound settings, as the TV does for its own formats: sound to the external
+device only, digital output Pass Through and eARC on select the bitstream mode; anything else
+decodes (with Auto the TV re-encodes to Dolby MAT and has no unmixed bitstream mode, with WOW
+Orchestra it mixes). The element reads the settings when it goes to READY and then follows them
+through a settings service subscription: a change away from passthrough switches to decoding at
+the next buffer (new caps, decoder); a change to passthrough waits for the next playback, because
+in the middle of one the link does not reach the receiver (FINDINGS.md). At the first caps it also
+asks the TV which formats the receiver takes (arccontroller `getARCState`, as Kodi does): TrueHD needs "TrueHD" in the TV's list
+(`earcCapability`), DTS also needs DTS-HD or DTS:X in the receiver's own list
+(`advancedEarcCapability`). Bitstream mode falls back to decoding for the rest of the playback if
+eARC has not taken it within 4 s.
 
 ### Bitstream mode
 
-1. **Framing.** LG's demuxers deliver one TrueHD access unit or DTS frame per buffer; other
-   sources go through FFmpeg's parsers.
+1. **Framing.** LG's MKV and MP4 demuxers deliver one TrueHD access unit, or one DTS frame with its
+   extension, per buffer. Other input goes through FFmpeg's parsers: Blu-ray M2TS carries a DTS
+   core frame and its extension in separate packets and several TrueHD access units per packet.
 2. **Packing.** FFmpeg's spdif muxer (big-endian, like Kodi) packs the frames into IEC 61937
    bursts: MAT for TrueHD, DTS-HD type IV at 768 kHz for DTS, both on an 8-channel 192 kHz link.
    DTS uses the same link because the TV will not mark eARC as DTS; the receiver recognises DTS by
    its burst headers. Buffers are timestamped from the first packed frame and the link's byte
    rate.
-3. **Into LG's sink as PCM.** The link goes downstream as 8-channel 16-bit PCM at 192 kHz with
-   Kodi's caps (`es=true, codec-str=mat, clock-x4=true, data-*`), `pcm-multi-ch` on. A probe on the
-   sink's pad configures, at the first buffer, the newest sample rate converter that appeared since
-   a snapshot taken before the caps: 192 kHz, 8 channels, 16 bit in and out, so the DSP passes the
-   link through untouched (`PCMCVT_SET_ALLFMT` over `/dev/lg/audio_uimc`).
-4. **eARC mode.** LG's pipeline reports the codec as `true-hd`, which the audio service treats as
-   PCM. A report thread watches `Sndout EARC Outputtype` every 0.5 s and reports `truehd` under the
-   pipeline's id and ADEC resource (`setQualityAttribute`) until eARC is in its TrueHD mode
-   (`2,6,0,0,0`), where the main output goes out unmixed. LG's pipeline reports again when the
-   playback starts, so the thread keeps following (at least 3 s between reports). Each switch into
-   TrueHD mode reroutes the output and resets the converter, so the thread configures it again.
-5. **No noise.** While eARC is not in TrueHD mode the link buffers are replaced by silence.
+3. **Into LG's sink.** The link goes downstream as 8-channel 16-bit PCM at 192 kHz with Kodi's caps
+   (`es=true, codec-str=mat, clock-x4=true, data-*`). With the first buffer after its caps the sink
+   announces its inputs to its renderer; with `pcm-multi-ch` off it also announces the bypass input
+   for these caps, so a probe on the sink's pad turns `pcm-multi-ch` off for that buffer and on again
+   after it (Kodi's sequence; without it the bitstream never reaches the receiver). The sink feeds
+   the link to the renderer's bypass input; in the DSP that runs through a sample rate converter
+   and lip sync to the bypass module, which feeds eARC while eARC is in its TrueHD mode.
+4. **eARC mode.** LG's pipeline reports the codec as `true-hd` when the playback starts and resumes;
+   the audio service takes that for PCM. The streaming thread reads `Sndout EARC Outputtype` as each
+   link buffer goes out; while it is not `2,6,0,0,0` (TrueHD, unmixed) it asks a reporter thread to
+   report `truehd` under the pipeline's id and ADEC resource (`setQualityAttribute`; at least 1 s
+   apart, at most 20 times, 3 while eARC never got there). LG offers no event for the eARC mode.
+5. **Converter.** The sample rate converter on the bypass path has to pass the link through
+   untouched: 192 kHz, 8 channels, 16 bit in and out (`PCMCVT_SET_ALLFMT` over
+   `/dev/lg/audio_uimc`). The sink creates its renderer's inputs, each with a converter, with the
+   first buffer after its caps; the probe then sets the newest converter created since the caps
+   (Kodi's choice). It must be set before data runs through it: set only once eARC has switched,
+   the receiver gets the link with its extension layers broken (Dolby Audio instead of Atmos, DTS
+   instead of DTS:X). Each switch into TrueHD mode reroutes the output and resets the converter, so
+   once eARC is in TrueHD mode the element sets it again, found in the DSP's module graph
+   (`/proc/aaudio/dot_module_connection`: the `srcbin` from which the graph leads to the `bypass`
+   module), or the one from the first buffer if the graph does not show it within 2 s.
+6. **No noise.** Until eARC is in TrueHD mode and the converter is set, the link buffers are
+   replaced by silence.
 
 ### Decoding mode
 
 Derived from webos-lghd: FFmpeg decodes TrueHD (its lossless 5.1 presentation) and DTS to 8 x S32LE
 in the slot order LG's DSP takes (FL FR FC LFE RL RR, then zeros; 7.1 side channels fold into the
-rears at -3 dB). The sink gets `pcm-multi-ch` before it opens, and the report thread reports 6-channel
+rears at -3 dB). The sink gets `pcm-multi-ch` before it opens. Every 0.25 s of output the streaming
+thread checks that eARC carries multichannel PCM and otherwise asks the reporter to report 6-channel
 `pcm`, because the audio service picks stereo for `true-hd`.
 
 ## Layout
@@ -57,6 +90,7 @@ rears at -3 dB). The sink gets `pcm-multi-ch` before it opens, and the report th
 | Path | |
 |---|---|
 | `src/gstearcpass.c` | the element |
+| `scripts/build-tsdemux.sh` | `earctsdemux`: fetches LG's source, patches it, builds and checks it |
 | `tv/` | installer, uninstaller, default settings, the registry overlay and its boot hook |
 | `scripts/` | build container steps, packaging, `tv-dev.sh` |
 | `tests/` | the test player app and scripts (below) |
@@ -70,20 +104,22 @@ alias run='podman run --rm --network host -v "$PWD":/src:Z -w /src webos-earc-pa
 scripts/fetch-sysroot.sh root@TV      # the TV's libraries, for linking only
 run scripts/ffmpeg.sh                 # minimal static FFmpeg: build/armv7/ffmpeg
 run scripts/cross-build.sh            # build/armv7/libgstearcpass.so
+run scripts/build-tsdemux.sh          # build/armv7/libgstearctsdemux.so (see its header first)
 run scripts/package.sh                # build/dist/webos-earc-passthrough-VERSION-armv7.tar.gz
 ```
 
-The cross build links against the TV's own libraries with `--no-undefined`, so a symbol the TV
-lacks fails at build time. Target: 32-bit ARM, soft-float ABI, glibc ≥ 2.34, GLib ≥ 2.56,
+The cross builds link against the TV's own libraries with `--no-undefined`, so a symbol the TV
+lacks fails at build time; the demuxer also needs a few more of the TV's libraries, copied once as
+its script's header shows. Target: 32-bit ARM, soft-float ABI, glibc ≥ 2.34, GLib ≥ 2.56,
 GStreamer ≥ 1.18.
 
-`scripts/tv-dev.sh install|remove TV` puts a fresh build on a TV that already has the overlay and
-stops idle pre-started pipelines, so the next playback loads it.
+`scripts/tv-dev.sh install|remove TV` puts fresh builds of both plugins on a TV that already has
+the overlay and stops idle pre-started pipelines, so the next playback loads them.
 
 ## Testing on a TV
 
-`TV_HOST=tv tests/tv-play.sh SAMPLE.mkv [SECONDS]` plays a file the way media apps do and reports
-what reached the receiver:
+`TV_HOST=tv tests/tv-play.sh SAMPLE [SECONDS]` plays a file (MKV, MP4, TS or M2TS) the way media
+apps do and reports what reached the receiver:
 
 - `tests/player` is a minimal web app with an HTML5 video element, driven by launch parameters
   (`url`, `cmd` play/pause/stop, `seek`, `audioTrack`) and posting its state back. `tests/tv-app.py`,
@@ -94,12 +130,19 @@ what reached the receiver:
 - It prints the eARC output type during and after playback, the audio service's codec reports
   (`NL_SOUND` lines from the system log) and the plugin log.
 - `SOUNDBAR=host` reads the input format an LG network soundbar reports (`tests/soundbar.py`, LG's
-  local control protocol on TCP 9741): the direct check that the bitstream arrived.
+  local control protocol on TCP 9741): the check that the bitstream arrived, which the eARC output
+  type alone does not give (it says what the TV sent). `SOUNDBAR_VOL=n` sets its volume first.
 - `MIC_LEVEL=path/to/mic-level.py` records the room with a microphone (`MIC`, default
   `plughw:0,0`) and matches it against the clip.
 
 Test in an app: playback through the media service without an app window has no focus, and the
 TV then routes and reports audio differently.
+
+`tests/watch.py --tv HOST --soundbar HOST [--jellyfin URL --jellyfin-token-file FILE
+--jellyfin-user NAME]` follows real playbacks in any app (for example Litefin) until stopped and
+puts on one timeline the soundbar's input format, the plugin log, the audio service's codec reports
+and, with Jellyfin, what is playing and the pause, resume and seek events; at the end it prints a
+summary per playback (formats seen, how long the soundbar took to settle after each event).
 
 Samples need a video track for the app to play them like a film; a black one will do:
 
@@ -107,6 +150,10 @@ Samples need a video track for the app to play them like a film; a black one wil
 ffmpeg -f lavfi -i color=c=black:s=1280x720:r=24 -i audio.mkv -map 0:v -map 1:a \
 	-c:v libx264 -preset ultrafast -tune stillimage -pix_fmt yuv420p -c:a copy -shortest out.mkv
 ```
+
+M2TS samples have to be cut from a disc rip without re-muxing (`dd`, or `ffmpeg -c copy -f mpegts`
+with `-mpegts_m2ts_mode 1`), because the Blu-ray stream types the demuxer needs come with the HDMV
+registration of BDAV streams.
 
 ## Diagnostics on the TV
 

@@ -6,8 +6,9 @@ this plugin such tracks stay silent or the server has to transcode them.
 
 - With an eARC soundbar or receiver and the TV set to pass audio through, the original bitstream
   goes to it: it shows Dolby Atmos, DTS:X or DTS and decodes the sound itself.
-- With any other sound setting (TV speakers, WOW Orchestra, digital output Auto or PCM), the TV
-  plays these tracks as multichannel PCM (5.1). Atmos heights and DTS:X objects are lost then.
+- With any other sound setting (TV speakers, WOW Orchestra, digital output Auto or PCM), or a
+  receiver that does not take the format, the TV plays these tracks as multichannel PCM (5.1).
+  Atmos heights and DTS:X objects are lost then.
 
 Playback controls, A/V sync, pause and seek work as usual. The plugin replaces
 [webos-lghd](https://github.com/File48/webos-lghd), which only decodes.
@@ -31,8 +32,9 @@ scp -r webos-earc-passthrough-0.1.0-armv7 root@TV:/tmp/
 ssh root@TV sh /tmp/webos-earc-passthrough-0.1.0-armv7/install.sh
 ```
 
-The plugin is installed under `/media/developer/earcpass` and loaded again at every boot; nothing
-on the system partitions is changed. If you use webos-lghd, remove it first: this plugin takes its
+Two plugins are installed under `/media/developer/earcpass` and loaded again at every boot:
+`earcpass` for the audio itself, and `earctsdemux`, which reads the audio tracks out of Blu-ray
+M2TS files. Nothing on the system partitions is changed. If you use webos-lghd, remove it first: this plugin takes its
 place. New playbacks use the plugin right away.
 
 ## Set up
@@ -47,15 +49,18 @@ On the TV, in the sound settings:
 
 In the app, let TrueHD and DTS play directly. In Litefin, set TrueHD and DTS to enabled.
 
-The plugin reads the sound settings when a playback starts; a change takes effect with the next
-playback.
+If you change the sound settings during a playback, a change away from passthrough takes effect
+at once (the plugin decodes); a change to passthrough takes effect with the next playback.
 
 ## What to expect
 
 - The soundbar takes one to three seconds to show Dolby Atmos or DTS at the start, and about a
   second after a pause or seek.
-- Not supported: DTS-UHD (DTS:X Profile 2, used by some streaming releases), TrueHD in MP4 files,
-  and streams the server converts to HLS.
+- Supported files: MKV, MP4 (TrueHD) and Blu-ray M2TS (`.m2ts`, as ripped from a disc). For M2TS
+  the plugin brings its own TS reader, because the TV's does not hand these audio tracks over; it
+  is used for Blu-ray M2TS only, other `.ts` files and streams keep the TV's.
+- Not supported: TrueHD or DTS in other `.ts` files, DTS-UHD (DTS:X Profile 2, used by some
+  streaming releases) and streams the server converts to HLS.
 
 ## Settings
 
@@ -68,9 +73,9 @@ playback.
 ## Troubleshooting
 
 - The plugin logs each playback to `/tmp/earcpass.log`: the mode it chose and the eARC state.
-- `sh /var/lib/webosbrew/gst-overlay.sh status` shows whether the plugin is loaded. If it is not
-  and the app plays TrueHD or DTS directly, there is no sound: let the app transcode these tracks
-  again (in Litefin, set TrueHD and DTS back to off).
+- `sh /var/lib/webosbrew/gst-overlay.sh status` shows whether the plugins are loaded. If they are
+  not and the app plays TrueHD or DTS directly, there is no sound: let the app transcode these
+  tracks again (in Litefin, set TrueHD and DTS back to off).
 
 ## Uninstall
 

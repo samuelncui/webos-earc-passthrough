@@ -19,6 +19,9 @@ host=${TV_HOST:?set TV_HOST}
 out=${OUT:-external_arc}
 dig=${OUT_DIGITAL:-passThrough}
 mic=${MIC:-plughw:0,0}
+# one test at a time per TV: a second run waits for the first
+exec 9>"/tmp/tv-play-$host.lock"
+flock 9
 tv() { ssh -o BatchMode=yes "root@$host" "$@"; }
 luna() { tv "f=/tmp/tvplay.\$\$; luna-send -i '$1' '$2' >\$f 2>&1 & p=\$!; sleep 1.5; kill \$p 2>/dev/null; head -c 400 \$f; rm -f \$f"; }
 log() { echo "$(date +%T) $*"; }
@@ -53,7 +56,9 @@ if [[ -n $sb_vol ]]; then
 	log "soundbar volume $SOUNDBAR_VOL (was $sb_vol)"
 fi
 
-scp -q -o BatchMode=yes "$sample" "root@$host:/tmp/tvplay-sample.mkv"
+ext=${sample##*.}
+tv "rm -f /tmp/tvplay-sample.*"
+scp -q -o BatchMode=yes "$sample" "root@$host:/tmp/tvplay-sample.$ext"
 scp -q -o BatchMode=yes "$HERE/tv-app.py" "root@$host:/tmp/"
 tv "rm -rf /tmp/tvplay-player"
 scp -q -r -o BatchMode=yes "$HERE/player" "root@$host:/tmp/tvplay-player"
@@ -77,7 +82,7 @@ if [[ -n ${SOUNDBAR:-} ]]; then
 fi
 # the system log during the playback (it rotates quickly), for the audio service's codec reports
 tv 'kill $(cat /tmp/tvplay-syslog.pid 2>/dev/null) 2>/dev/null; tail -F -n 0 /var/log/messages >/tmp/tvplay-syslog 2>/dev/null </dev/null & echo $! >/tmp/tvplay-syslog.pid'
-tv "TVPLAY_STEPS=${TVPLAY_STEPS:-} python3 /tmp/tv-app.py /tmp/tvplay-player /tmp/tvplay-sample.mkv $secs" | sed 's/^/player: /' &
+tv "TVPLAY_STEPS=${TVPLAY_STEPS:-} python3 /tmp/tv-app.py /tmp/tvplay-player /tmp/tvplay-sample.$ext $secs" | sed 's/^/player: /' &
 player=$!
 sleep 8
 tv 'v=$(amixer -c 0 cget name="Sndout EARC Outputtype" | sed -n "s/.*: values=//p"); echo "eARC during playback: $v"

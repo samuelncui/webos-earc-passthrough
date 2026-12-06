@@ -28,6 +28,8 @@ info = json.load(open(os.path.join(player_dir, "appinfo.json")))
 app = info["id"]
 installed = "/media/developer/apps/usr/palm/applications/" + app
 port = 8765
+ext = os.path.splitext(path)[1].lstrip(".").lower()
+TYPES = {"mkv": "video/x-matroska", "mp4": "video/mp4", "ts": "video/mp2t", "m2ts": "video/mp2t"}
 
 
 def call(url, body, wait=1.2):
@@ -110,7 +112,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         else:
             self.send_response(200)
-        self.send_header("Content-Type", "video/x-matroska")
+        self.send_header("Content-Type", TYPES.get(ext, "application/octet-stream"))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
@@ -151,7 +153,7 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 install()
 base = f"http://127.0.0.1:{port}"
 print("launch:", call("luna://com.webos.applicationManager/launch",
-                      {"id": app, "params": {"url": base + "/media.mkv", "report": base + "/status"}})[:120],
+                      {"id": app, "params": {"url": f"{base}/media.{ext}", "report": base + "/status"}})[:120],
       flush=True)
 for _ in range(100):
     if any(s["event"] == "playing" for s in statuses):
