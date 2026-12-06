@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """On the TV: play a media file in an app window, as media apps do (HTML5 video), with the test
 player app (tests/player), so the TV's pipeline has the focus and its audio routing and codec
 reports are the real ones.
@@ -8,7 +9,9 @@ reports are the real ones.
 Installs the player from PLAYER_DIR when the installed copy differs, serves FILE over HTTP on
 localhost (with byte ranges, as a media server does), launches the player on it, then waits
 SECONDS or follows TVPLAY_STEPS="wait:10,pause:3,play:5,seek:20000,track:1,wait:8" (pause/play
-then wait the given seconds; seek to milliseconds, or switch the audio track, then wait 1 s).
+then wait the given seconds; seek to milliseconds, or switch the audio track, then wait 1 s;
+digital:auto|pcm|passThrough sets the digital sound output, which takes 1 s).
+TVPLAY_PAUSED=1 only loads the file, as a player does while it buffers; a play step starts it.
 Prints the player's status reports, then closes it.
 """
 import http.server
@@ -95,6 +98,7 @@ def install():
 
 statuses = []
 started = time.time()
+print(f"clock {started:.3f}", flush=True)  # the TV's time of +0.0s
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -152,11 +156,13 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 
 install()
 base = f"http://127.0.0.1:{port}"
+paused = os.environ.get("TVPLAY_PAUSED") == "1"  # load only; TVPLAY_STEPS starts the playback
 print("launch:", call("luna://com.webos.applicationManager/launch",
-                      {"id": app, "params": {"url": f"{base}/media.{ext}", "report": base + "/status"}})[:120],
+                      {"id": app, "params": {"url": f"{base}/media.{ext}", "report": base + "/status",
+                                             "paused": paused}})[:120],
       flush=True)
 for _ in range(100):
-    if any(s["event"] == "playing" for s in statuses):
+    if any(s["event"] == ("loadedmetadata" if paused else "playing") for s in statuses):
         break
     time.sleep(0.2)
 
@@ -169,7 +175,11 @@ steps = os.environ.get("TVPLAY_STEPS")
 if steps:
     for step in steps.split(","):
         what, _, arg = step.partition(":")
-        if what in ("pause", "play"):
+        print(f"step +{time.time() - started:5.1f}s {step}", flush=True)
+        if what == "digital":
+            call("luna://com.webos.settingsservice/setSystemSettings",
+                 {"category": "sound", "settings": {"soundOutputDigital": arg}}, 1)
+        elif what in ("pause", "play"):
             command({"cmd": what})
             time.sleep(float(arg or 0))
         elif what == "seek":

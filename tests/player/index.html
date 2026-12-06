@@ -3,6 +3,7 @@
      Test player: an app window with an HTML5 video element, as media apps (Litefin, ...) play,
      driven by launch parameters (tests/tv-app.py):
        {"url": URL, "report": URL}       load URL and play; POST status JSON to report
+                                         ("paused": true: load only)
        {"cmd": "play" | "pause" | "stop"}, {"seek": SECONDS}, {"audioTrack": INDEX}
      A launch while it runs comes as a webOSRelaunch event. -->
 <html>
@@ -43,8 +44,10 @@ function run(p) {
   if (p.report)
     report = p.report;
   if (p.url) {
+    v.preload = 'auto';
     v.src = p.url;
-    v.play();
+    if (!p.paused)
+      v.play();
   }
   if (p.audioTrack !== undefined && v.audioTracks)
     for (var i = 0; i < v.audioTracks.length; i++)

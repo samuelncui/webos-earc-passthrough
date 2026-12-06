@@ -3,8 +3,9 @@
 # Cross-build build/armv7/libgstearctsdemux.so for 32-bit ARM webOS userlands (armel, soft-float
 # ABI): LG's MPEG-TS demuxer (tsdemux from gst-plugins-bad 1.24, LG's published webOS 25 source),
 # patched to expose Dolby TrueHD and DTS (including the DTS-HD extension) from Blu-ray M2TS files
-# (192-byte packets; other transport streams stay with LG's tsdemux), and renamed so it loads next to LG's stock libgstmpegtsdemux.so: plugin and element
-# earctsdemux (no tsparse), every GType name prefixed with "Earc", rank one above stock tsdemux.
+# (192-byte packets; other transport streams stay with LG's tsdemux), and renamed so it loads next
+# to LG's stock libgstmpegtsdemux.so: plugin and element earctsdemux (no tsparse), every GType name
+# prefixed with "Earc", rank one above stock tsdemux.
 # The demuxer source and the plugin built from it are LGPL-2.1-or-later (this script too, as its
 # patches change that source).
 #

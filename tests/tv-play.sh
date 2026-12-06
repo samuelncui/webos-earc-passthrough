@@ -4,9 +4,11 @@
 # app window with an HTML5 video element, as media apps play) through the TV's own media pipeline,
 # with sound output OUT (default external_arc) and digital output OUT_DIGITAL (default
 # passThrough), screen off; then print the eARC state, the audio service's codec reports and the
-# plugin log. TVPLAY_STEPS="wait:8,pause:3,play:5,seek:20000,wait:6" pauses and seeks.
-# With MIC_LEVEL=path/to/mic-level.py and an ALSA capture device MIC (default plughw:0,0) next to
-# the speakers, it also records the playback and checks that the clip was heard. With
+# plugin log. TVPLAY_STEPS="wait:8,pause:3,play:5,seek:20000,wait:6" pauses and seeks; with
+# TVPLAY_PAUSED=1 the file is only loaded until a play step, as while a player buffers.
+# With MIC_REC=out.wav it also records the room with an ALSA capture device MIC (default
+# plughw:0,0) next to the speakers and finds with tests/mic.py when which audio track of SAMPLE
+# was heard (out.json). With
 # SOUNDBAR=host (an LG network soundbar) it prints the input format the soundbar reports, and
 # with SOUNDBAR_VOL=n it plays at that soundbar volume and restores the old one afterwards.
 #   TV_HOST=tv tests/tv-play.sh SAMPLE.mkv [SECONDS]
@@ -68,10 +70,10 @@ luna luna://com.webos.service.tvpower/power/turnOffScreen '{}' >/dev/null
 sleep 2
 
 rec=
-if [[ -n ${MIC_LEVEL:-} ]]; then
-	wav=$(mktemp --suffix=.wav)
+if [[ -n ${MIC_REC:-} ]]; then
+	echo "mic recording from $(date +%s.%3N)"
 	timeout $((secs + 40)) ffmpeg -hide_banner -nostats -loglevel error -f alsa -sample_rate 48000 -channels 2 \
-		-i "$mic" -t $((secs + 10)) -c:a pcm_s24le -y "$wav" &
+		-i "$mic" -t $((secs + 10)) -c:a pcm_s24le -y "$MIC_REC" &
 	rec=$!
 	sleep 1
 fi
@@ -82,12 +84,15 @@ if [[ -n ${SOUNDBAR:-} ]]; then
 fi
 # the system log during the playback (it rotates quickly), for the audio service's codec reports
 tv 'kill $(cat /tmp/tvplay-syslog.pid 2>/dev/null) 2>/dev/null; tail -F -n 0 /var/log/messages >/tmp/tvplay-syslog 2>/dev/null </dev/null & echo $! >/tmp/tvplay-syslog.pid'
-tv "TVPLAY_STEPS=${TVPLAY_STEPS:-} python3 /tmp/tv-app.py /tmp/tvplay-player /tmp/tvplay-sample.$ext $secs" | sed 's/^/player: /' &
+echo "player from $(date +%s.%3N)"
+tv "TVPLAY_STEPS=${TVPLAY_STEPS:-} TVPLAY_PAUSED=${TVPLAY_PAUSED:-} python3 /tmp/tv-app.py /tmp/tvplay-player /tmp/tvplay-sample.$ext $secs" | sed 's/^/player: /' &
 player=$!
 sleep 8
 tv 'v=$(amixer -c 0 cget name="Sndout EARC Outputtype" | sed -n "s/.*: values=//p"); echo "eARC during playback: $v"
 echo "--- sample rate converters during playback:"
 for i in /proc/aaudio/instances/*; do t=$(readlink $i); case $t in *srcbin*) echo "$(basename $i) -> $t: $(ls $i | tr "\n" " ")"; for f in $i/*; do [ -f "$f" ] && echo "    $(basename $f): $(head -c 200 "$f" 2>/dev/null | tr "\n" " ")"; done;; esac; done
+echo "--- media pipeline libraries in use (pid, threads: demuxers, earcpass, LG decoders):"
+for p in $(pidof starfish-media-pipeline); do l=$(grep -oE "libgst[a-z0-9_]*(earc|demux|matroska|isomp4|audiodec)[a-z0-9_]*\.so" /proc/$p/maps | sort -u | tr "\n" " "); [ -n "$l" ] && echo "$p, $(ls /proc/$p/task | wc -l): $l"; done
 echo "--- audio service connections during playback:"
 f=/tmp/tvplay-umi; luna-send -i luna://com.webos.service.audio/UMI/getStatus "{}" >$f 2>&1 & p=$!; sleep 1.2; kill $p 2>/dev/null; head -c 1500 $f; echo; rm -f $f'
 wait "$player" || true
@@ -99,9 +104,14 @@ echo "--- /tmp/earcpass.log"
 tv 'cat /tmp/earcpass.log'
 if [[ -n $rec ]]; then
 	wait "$rec" || true
-	ref=$(mktemp)
-	ffmpeg -v error -y -i "$sample" -ac 6 -f s16le -ar 48000 "$ref"
-	read -r level match < <(python3 -I "$MIC_LEVEL" "$ref" "$wav" $((secs / 2)) $((secs - 2)))
-	echo "--- microphone: level $level dBFS, match with the clip $match (heard if > 0.15)"
-	rm -f "$ref" "$wav"
+	# each audio track of the sample as a reference (one that does not decode stays empty)
+	refs=()
+	n=$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$sample" | wc -l)
+	for ((i = 0; i < n; i++)); do
+		refs+=("$MIC_REC.ref$i.raw")
+		ffmpeg -v error -y -i "$sample" -map "0:a:$i" -ac 6 -ar 48000 -f s16le "${refs[i]}" 2>/dev/null ||
+			: >"${refs[i]}"
+	done
+	echo "--- microphone: $(python3 -I "$HERE/mic.py" "$MIC_REC" "${refs[@]}")"
+	rm -f "${refs[@]}"
 fi
