@@ -34,8 +34,8 @@ ssh root@TV sh /tmp/webos-earc-passthrough-0.1.0-armv7/install.sh
 
 Two plugins are installed under `/media/developer/earcpass` and loaded again at every boot:
 `earcpass` for the audio itself, and `earctsdemux`, which reads the audio tracks out of Blu-ray
-M2TS files. Nothing on the system partitions is changed. If you use webos-lghd, remove it first: this plugin takes its
-place. New playbacks use the plugin right away.
+M2TS files. Nothing on the system partitions is changed. If you use webos-lghd, remove it first:
+this plugin takes its place. New playbacks use the plugin right away.
 
 ## Set up
 
@@ -50,7 +50,10 @@ On the TV, in the sound settings:
 In the app, let TrueHD and DTS play directly. In Litefin, set TrueHD and DTS to enabled.
 
 If you change the sound settings during a playback, a change away from passthrough takes effect
-at once (the plugin decodes); a change to passthrough takes effect with the next playback.
+at once (the plugin decodes); a change to passthrough takes effect with the next playback. The
+same goes for a change of audio track: from one TrueHD or DTS track to another the bitstream goes
+on, but a change to TrueHD or DTS from a track the TV plays itself (AC-3, E-AC3, AAC, ...) is
+decoded until the next playback.
 
 ## What to expect
 
@@ -85,6 +88,7 @@ ssh root@TV sh /tmp/webos-earc-passthrough-0.1.0-armv7/uninstall.sh
 
 ## License
 
-GPL-2.0-or-later. The binary contains FFmpeg (LGPL-2.1-or-later); parts are derived from
-webos-lghd and webos-dovi-l5fix (both LGPL-2.1-or-later). See THIRD_PARTY_NOTICES.txt in the
+`earcpass` is GPL-2.0-or-later; it contains FFmpeg (LGPL-2.1-or-later) and parts derived from
+webos-lghd and webos-dovi-l5fix (both LGPL-2.1-or-later). `earctsdemux` is LG's MPEG-TS demuxer
+from LG's published webOS source, patched: LGPL-2.1-or-later. See THIRD_PARTY_NOTICES.txt in the
 release.

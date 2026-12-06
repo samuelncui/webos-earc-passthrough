@@ -59,6 +59,12 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
   (`advancedEarcCapability`, with DTS, DTS-HD MA and DTS:X for the S80TR).
 - The S80TR needs one to three seconds to lock on Dolby Atmos or DTS:X after the link switches,
   and about one second after a pause or seek.
+- A change of audio track during a playback: between TrueHD and DTS, decodebin3 keeps the decoder
+  and sends it new caps, and the bitstream goes on (the soundbar went from Dolby Atmos to DTS).
+  A track LG decodes replaces the decoder; if `pcm-multi-ch` stays on, LG's E-AC3 passthrough
+  that follows reaches the soundbar as PCM instead of Dolby Audio. A decoder that comes in after
+  that is in the middle of the playback: eARC switches to TrueHD mode but the soundbar stays on
+  PCM, as with a switch of the sound settings to passthrough.
 
 ## Dead ends
 

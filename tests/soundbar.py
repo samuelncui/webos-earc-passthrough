@@ -87,7 +87,9 @@ def watch(sock, seconds):
             src = (r.get("data") or {}).get("s_audio_source")
             if src is not None and src.strip() != last:
                 last = src.strip()
-                print(f"{time.strftime('%H:%M:%S')} soundbar input: {last}", flush=True)
+                now = time.time()
+                print(f"{time.strftime('%H:%M:%S', time.localtime(now))}.{int(now % 1 * 1000):03d} "
+                      f"soundbar input: {last}", flush=True)
         time.sleep(0.5)
 
 
