@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later
+     Test player: an app window with an HTML5 video element, as media apps (Litefin, ...) play,
+     driven by launch parameters (tests/tv-app.py):
+       {"url": URL, "report": URL}       load URL and play; POST status JSON to report
+       {"cmd": "play" | "pause" | "stop"}, {"seek": SECONDS}, {"audioTrack": INDEX}
+     A launch while it runs comes as a webOSRelaunch event. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>earcpass test player</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+video { width: 100%; height: 100%; background: #000; }
+</style>
+</head>
+<body>
+<video id="v"></video>
+<script>
+var v = document.getElementById('v'), report = null;
+
+function status(event) {
+  if (!report)
+    return;
+  var tracks = [];
+  for (var i = 0; v.audioTracks && i < v.audioTracks.length; i++)
+    tracks.push({ label: v.audioTracks[i].label, language: v.audioTracks[i].language,
+      enabled: v.audioTracks[i].enabled });
+  var x = new XMLHttpRequest();
+  x.open('POST', report);
+  x.setRequestHeader('Content-Type', 'text/plain');
+  x.send(JSON.stringify({ event: event, time: v.currentTime, duration: v.duration,
+    paused: v.paused, ended: v.ended, readyState: v.readyState,
+    error: v.error ? v.error.code + ' ' + (v.error.message || '') : null, audioTracks: tracks }));
+}
+
+function run(p) {
+  if (typeof p === 'string') {
+    try { p = JSON.parse(p); } catch (e) { p = null; }
+  }
+  if (!p)
+    return;
+  if (p.report)
+    report = p.report;
+  if (p.url) {
+    v.src = p.url;
+    v.play();
+  }
+  if (p.audioTrack !== undefined && v.audioTracks)
+    for (var i = 0; i < v.audioTracks.length; i++)
+      v.audioTracks[i].enabled = i === p.audioTrack;
+  if (p.seek !== undefined)
+    v.currentTime = p.seek;
+  if (p.cmd === 'play')
+    v.play();
+  if (p.cmd === 'pause')
+    v.pause();
+  if (p.cmd === 'stop') {
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+  }
+  status('command ' + JSON.stringify(p));
+}
+
+['loadedmetadata', 'playing', 'pause', 'seeking', 'seeked', 'waiting', 'ended', 'error']
+  .forEach(function (e) { v.addEventListener(e, function () { status(e); }); });
+setInterval(function () { status('tick'); }, 2000);
+document.addEventListener('webOSRelaunch', function (e) { run(e.detail); });
+var sys = window.webOSSystem || window.PalmSystem;
+run(sys && sys.launchParams);
+</script>
+</body>
+</html>

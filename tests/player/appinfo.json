@@ -1,0 +1,12 @@
+{
+    "id": "org.earcpass.testplayer",
+    "version": "0.1.0",
+    "vendor": "webos-earc-passthrough",
+    "type": "web",
+    "main": "index.html",
+    "title": "earcpass test player",
+    "icon": "icon.png",
+    "bgColor": "#000000",
+    "disableBackHistoryAPI": true,
+    "resolution": "1920x1080"
+}

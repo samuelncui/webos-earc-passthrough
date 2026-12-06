@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# webOSbrew boot hook (installed as /var/lib/webosbrew/init.d/30-gst-overlay):
+# mount the GStreamer registry overlay with the plugin directories listed in
+# /var/lib/webosbrew/gst-overlay.dirs, then stop the idle media pipelines LG
+# pre-started, since they read the registry only once when they start.
+# Skip it for a boot: touch /var/lib/webosbrew/gst-overlay.disabled
+OVERLAY=/var/lib/webosbrew/gst-overlay.sh
+LOG=/tmp/gst-overlay-boot.log
+[ -e /var/lib/webosbrew/gst-overlay.disabled ] && { echo "$(date +%T) disabled flag present, skipping" >>"$LOG"; exit 0; }
+
+main() {
+	echo "$(date +%T) boot hook start, uptime $(cut -d' ' -f1 /proc/uptime)s"
+	i=0
+	while [ ! -f /mnt/flash/data/gst_1_0_registry.arm.bin ] && [ $i -lt 60 ]; do sleep 2; i=$((i + 1)); done
+	sh "$OVERLAY" install || { echo "overlay not installed"; return 1; }
+	for p in $(pidof starfish-media-pipeline); do
+		n=$(for t in /proc/$p/task/*; do cat "$t/comm" 2>/dev/null; done | grep -vxE 'starfish-media-|tLibSystrim|tFragmentation' | wc -l)
+		if [ "$n" -eq 0 ]; then echo "stopping idle pipeline $p"; kill "$p"; else echo "leaving busy pipeline $p"; fi
+	done
+	echo "$(date +%T) boot hook done"
+}
+
+main >>"$LOG" 2>&1 &
+exit 0
