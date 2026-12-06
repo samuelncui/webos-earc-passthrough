@@ -1,7 +1,7 @@
 # Findings (LG OLED65G6PSA, webOS 26, firmware 43.21.98)
 
-Notes from building this plugin on one TV. What the TV showed is stated as fact; inference is
-marked as such.
+What LG's platform does, as seen while building this plugin on one TV, and the approaches that did
+not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## LG's audio path for app playback
 
@@ -20,28 +20,26 @@ marked as such.
   `dts`, `dts_hd_ma`; anything else counts as PCM. LG's pipeline names the codec after the
   demuxer's caps and reports TrueHD as `true-hd`, i.e. as PCM.
 - Every report is logged to `/var/log/messages` as `NL_SOUND {"input_codec":...,
-  "earc_output_codec":...}`. The kernel's audio logs (`lgao`, `alsasndout`, `aud_kaimc`) are in
-  `/tmp/var/log/legacy-log`.
+  "earc_output_codec":...}`.
 
-## How the bitstream reaches the receiver
+## eARC output and the DSP
 
 - `Sndout EARC Outputtype` is `[?, codec, channels, 0, mixed]`; codec 1 PCM, 2 AC3, 5 E-AC3,
-  6 TrueHD (MAT), 7 Dolby MAT from PCM (Auto). With digital output Pass Through, a report of
-  `truehd` (8 channels) under the pipeline's id and ADEC resource puts eARC in `2,6,0,0,0`, and the
-  main output then goes to the receiver unmixed. With digital output Auto the same report gives
-  `2,7,0,0,1`: the TV decodes and re-encodes to Dolby MAT from the mixed PCM (as it does for its
-  own Dolby formats), so raw bursts would play as noise; the plugin decodes with Auto.
-- So the bursts go to LG's sink as 8-channel 16-bit PCM at 192 kHz, as Kodi sends them (caps
-  `audio/x-raw, format=S16LE, acmod=0, es=true, codec-str=mat, clock-x4=true, data-rate=192000,
-  data-channels=8, data-bps=16, rate=192000, channels=8`, `pcm-multi-ch` on), and the sink's new
-  sample rate converter (`/proc/aaudio/instances/<uid>` → `.../srcbin/`) is set to 192 kHz,
-  8 channels, 16 bit in and out (`PCMCVT_SET_ALLFMT` through `/dev/lg/audio_uimc`). The sink
-  creates two converters; only the newest may be configured (as Kodi does).
-- LG's pipeline reports `true-hd` again when the playback starts; the output is then rerouted,
-  which resets the converter. The plugin follows eARC and reports and configures again.
-- Until eARC is in TrueHD mode the bursts would play as noise; the plugin sends silence then.
-- The receiver (S80TR) needs one to three seconds to lock on Dolby Atmos/DTS:X after the link
-  switches, and about one second after a pause or seek.
+  6 TrueHD (MAT), 7 Dolby MAT from PCM. With digital output Pass Through, a `truehd` report
+  (8 channels) under the pipeline's id and ADEC resource puts eARC in `2,6,0,0,0`: the main output
+  goes to the receiver unmixed. With Auto the same report gives `2,7,0,0,1`: the TV re-encodes the
+  mixed PCM to Dolby MAT, as it does for its own Dolby formats, so there is no unmixed mode.
+- In the unmixed mode, 8-channel 16-bit PCM at 192 kHz through LG's sink reaches the receiver
+  bit-exact once the sink's sample rate converter (`/proc/aaudio/instances/<uid>` →
+  `.../srcbin/`) is set to 192 kHz, 8 channels, 16 bit in and out (`PCMCVT_SET_ALLFMT` through
+  `/dev/lg/audio_uimc`), with Kodi's caps (`audio/x-raw, format=S16LE, acmod=0, es=true,
+  codec-str=mat, clock-x4=true, data-rate=192000, data-channels=8, data-bps=16, rate=192000,
+  channels=8`) and `pcm-multi-ch` on. The sink creates two converters; only the newest may be
+  configured (as Kodi does).
+- LG's pipeline reports its codec again when the playback starts; each switch of the eARC mode
+  reroutes the output and resets the converter. Outside the unmixed mode the bursts play as noise.
+- The S80TR needs one to three seconds to lock on Dolby Atmos or DTS:X after the link switches,
+  and about one second after a pause or seek.
 
 ## Dead ends
 

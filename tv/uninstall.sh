@@ -19,5 +19,4 @@ else
 	echo "no overlay plugins left; overlay and boot hook removed"
 fi
 rm -rf "$D"
-rm -f /tmp/earcpass-umi-*
 echo "earcpass removed; new playbacks no longer use it"
