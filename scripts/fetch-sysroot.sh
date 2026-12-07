@@ -11,5 +11,9 @@ OUT=${2:-$ROOT/build/sysroot}
 mkdir -p "$OUT"
 ssh "$HOST" 'cd / && tar cf - lib/ld-linux.so.3 lib/libc.so.6 lib/libm.so.6 lib/libpthread.so.0 \
 	lib/libdl.so.2 lib/librt.so.1 usr/lib/libgstreamer-1.0.so.0* usr/lib/libgobject-2.0.so.0* \
-	usr/lib/libglib-2.0.so.0* usr/lib/libffi.so.8*' </dev/null | tar xf - -C "$OUT"
+	usr/lib/libglib-2.0.so.0* usr/lib/libffi.so.8* usr/lib/libgstbase-1.0.so.0* \
+	usr/lib/libgsttag-1.0.so.0* usr/lib/libgstaudio-1.0.so.0* usr/lib/libgstvideo-1.0.so.0* \
+	usr/lib/libgstpbutils-1.0.so.0* usr/lib/libgstcodecparsers-1.0.so.0* \
+	usr/lib/libgstmpegts-1.0.so.0* usr/lib/libgstriff-1.0.so.0* \
+	usr/lib/libgstrtp-1.0.so.0* usr/lib/libgstsubtitle-1.0.so.0* usr/lib/libz.so.1*' </dev/null | tar xf - -C "$OUT"
 ls "$OUT/lib" "$OUT/usr/lib"
