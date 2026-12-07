@@ -12,12 +12,30 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
 - `matroskademux` gives TrueHD as `audio/x-true-hd, channels=8, rate=48000`, one access unit per
   buffer, and DTS as `audio/x-unknown, codec-id=A_DTS`, one frame per buffer. FFmpeg's spdif
   muxer needs one access unit per packet and a major sync before the first one.
-- LG's `tsdemux` exposes no TrueHD or DTS track from Blu-ray M2TS: the player picks an AC-3 track
-  or plays no sound. In LG's published source (webOS 25) the Blu-ray TrueHD case is compiled out
-  ("until we have ability to decode this codec") and DTS needs a build switch plus the
-  `dts-support` property, which LG's player (libpf) sets only for some apps; for the Blu-ray DTS
-  types only the core substream (0x71) passes. libpf also handles elements named `tsdemux*`
-  specially (streaming mode, the duration of HTTP files from its own probe).
+- Outside MKV, LG's demuxers drop TrueHD and DTS: with DTS in MP4, AVI or VOB, or TrueHD/DTS in a
+  188-byte TS, LG reports no audio track (`adec` empty) and the video plays silently; from Blu-ray
+  M2TS the player picks an AC-3 track or plays no sound. The TV's `libgstisomp4`, `libgstavi`,
+  `libgstmpegpsdemux` and `libgstmpegtsdemux` are built without `DTS_SUPPORT` (none of the DTS
+  messages is in them), as LG's source history says: "Disable DTS audio codec ... since 25Y model".
+  With it built in, a demuxer still asks LG's player for the `dts-support` smart property, which
+  overrides its default. LG's tsdemux also has the Blu-ray TrueHD case compiled out ("until we have
+  ability to decode this codec"), keeps only the core substream (0x71) of Blu-ray DTS, and takes
+  stream types 0x82/0x83 as DTS/TrueHD only under the HDMV registration (ffmpeg writes them without
+  it); 0x83 is LPCM for Miracast. MP4 TrueHD (`mlpa`) is handed over, as an unknown fourcc. AVI:
+  LG's `avibin` (rank PRIMARY + 1) claims AVI and wraps avidemux, and LG's shared riff library has
+  no DTS mapping either, so even a DTS-enabled avidemux gets unknown caps for the DTS format 0x2001,
+  which multichannel files (ffmpeg's among them) carry as the subformat of WAVE_FORMAT_EXTENSIBLE.
+  VOB: psdemux hands DTS over as `audio/x-private1-dts` with the 2-byte first access unit pointer
+  of the DVD private stream header still in front of each buffer.
+- LG's player (libpf) treats demuxers by name: it sets `streaming-mode` and `set-duration` on
+  elements named `tsdemux*` (properties of LG's "commercial" build switch) and also knows
+  `qtdemux`, `mpegpsdemux`, `matroskademux` and `dvrqtdemux`.
+- LG publishes the source of each firmware release on its Open Source Center (opensource.lge.com,
+  per model; the download link comes from `/download/releaseFileDownloadUrl`). For the OLED65G6PSA,
+  "webOS26 WO 2.0" (2026-06-10) part 2 holds `packaging/gstreamer12410.tar.gz`, LG's GStreamer
+  1.24.10: its demuxers match the TV's binaries (all switch-only messages present, including IAMF in
+  qtdemux and the "commercial" TS properties), unlike the webOS 25 source
+  (lgstreamer/gstreamer-webos-25), which lacks both.
 - The resource manager binds the pipeline's `audiosink` to an audio decoder port (ADEC0/1,
   property `index`); the audio service connects that port to the main output when the playback
   starts.
@@ -129,8 +147,9 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
   The link format and the converter setup here come from it.
 - [dts_restore_plus](https://github.com/josippapez/dts_restore_plus) (webOS 25): decoders inside
   LG's pipeline; for DTS-HD/TrueHD to a receiver it labels its carrier as 8-channel PCM and on most
-  models needs a kernel module (`earc_route`) to force the bypass. Its rebuilt `tsdemux` (LG's
-  source with the Blu-ray TrueHD and DTS cases enabled) is the model for `earctsdemux`.
+  models needs a kernel module (`earc_route`) to force the bypass. It bind-mounts patched builds of
+  LG's demuxer plugins (from the webOS 25 source) over LG's, gated by a table of verified stock
+  hashes; the copies of LG's demuxers here follow that approach, from the webOS 26 source.
 - [native-jelly](https://github.com/sostk/native-jelly/pull/46) (webOS 6, native app): carries DTS
   inside LG's Dolby Digital Plus passthrough by replacing the ES renderer writes; TrueHD and full
   DTS-HD need a kernel module for an 8-channel link.

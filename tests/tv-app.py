@@ -32,7 +32,8 @@ app = info["id"]
 installed = "/media/developer/apps/usr/palm/applications/" + app
 port = 8765
 ext = os.path.splitext(path)[1].lstrip(".").lower()
-TYPES = {"mkv": "video/x-matroska", "mp4": "video/mp4", "ts": "video/mp2t", "m2ts": "video/mp2t"}
+TYPES = {"mkv": "video/x-matroska", "mp4": "video/mp4", "mov": "video/quicktime", "ts": "video/mp2t",
+         "m2ts": "video/mp2t", "avi": "video/x-msvideo", "vob": "video/mpeg", "mpg": "video/mpeg"}
 
 
 def call(url, body, wait=1.2):
