@@ -65,13 +65,15 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
   that follows reaches the soundbar as PCM instead of Dolby Audio. A decoder that comes in after
   that is in the middle of the playback: eARC switches to TrueHD mode but the soundbar stays on
   PCM, as with a switch of the sound settings to passthrough.
-- Level, measured with a microphone at a fixed soundbar volume: after the second change of audio
-  track in a playback the sound is 7–10 dB quieter until the playback ends, also between the TV's
-  own E-AC3 and AC-3 tracks. After a switch from the bitstream to PCM during a playback, the
-  decoded PCM was about 10 dB quieter in 4 of 5 runs, while the TV's own E-AC3 keeps its level
-  through the same change of the digital output. A playback decoded from the start was about
-  10 dB quieter in 2 of 6 runs of the same DTS core clip, with nothing different in the plugin's
-  log; the plugin's FFmpeg decodes that clip on the TV at the same levels as FFmpeg on x86.
+- Level, measured with a microphone at a fixed soundbar volume: PCM and Dolby Audio reached the
+  room 7–12 dB quieter at times, Dolby Atmos, DTS and DTS:X bitstreams never. Seen after the
+  second change of audio track in a playback (also between the TV's own E-AC3 and AC-3 tracks),
+  after a switch from the bitstream to PCM during a playback (5 of 7 runs) and in 2 of 10 runs of
+  a DTS core clip decoded from the start. Nothing on the TV's side differed between quiet and
+  normal runs: the plugin's log, the audio service's input volume (100), the sink's
+  `fade-volume` (100 after its fade-in), the DSP's gain modules (unity), the decoder's output
+  level. Most likely the soundbar's sound mode AI Sound Pro (S80TR mode 19), which adapts to the
+  content it detects; not verified with a fixed sound mode.
 
 ## Dead ends
 

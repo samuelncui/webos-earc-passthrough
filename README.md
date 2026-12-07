@@ -59,9 +59,11 @@ decoded until the next playback.
 
 - The soundbar takes one to three seconds to show Dolby Atmos or DTS at the start, and about a
   second after a pause or seek.
-- After a second change of audio track, or a change from passthrough to decoding during a
-  playback, the sound can be noticeably quieter until the next playback (the TV does the same
-  with its own formats after a second change of track).
+- Decoded (PCM) sound can come out noticeably quieter at times, for example after a second
+  change of audio track or a change from passthrough to decoding during a playback; the TV's own
+  Dolby Audio does the same, Dolby Atmos and DTS bitstreams do not. On an LG soundbar this is most
+  likely its AI Sound Pro mode, which adapts to the content; a fixed sound mode may avoid it (not
+  verified).
 - Supported files: MKV, MP4 (TrueHD) and Blu-ray M2TS (`.m2ts`, as ripped from a disc). For M2TS
   the plugin brings its own TS reader, because the TV's does not hand these audio tracks over; it
   is used for Blu-ray M2TS only, other `.ts` files and streams keep the TV's.
