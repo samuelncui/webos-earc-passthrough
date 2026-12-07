@@ -8,7 +8,7 @@
 # TVPLAY_PAUSED=1 the file is only loaded until a play step, as while a player buffers.
 # With MIC_REC=out.wav it also records the room with an ALSA capture device MIC (default
 # plughw:0,0) next to the speakers and finds with tests/mic.py when which audio track of SAMPLE
-# was heard (out.json). With
+# was heard (out.json). GAINS=1 also records the DSP's gain modules during the playback. With
 # SOUNDBAR=host (an LG network soundbar) it prints the input format the soundbar reports, and
 # with SOUNDBAR_VOL=n it plays at that soundbar volume and restores the old one afterwards.
 #   TV_HOST=tv tests/tv-play.sh SAMPLE.mkv [SECONDS]
@@ -82,6 +82,10 @@ if [[ -n ${SOUNDBAR:-} ]]; then
 	python3 -I "$HERE/soundbar.py" "$SOUNDBAR" --watch $((secs + 15)) &
 	sb=$!
 fi
+# GAINS=1: the DSP's gain modules every 0.5 s (only changes are printed at the end)
+if [[ -n ${GAINS:-} ]]; then
+	tv 'kill $(cat /tmp/tvplay-gain.pid 2>/dev/null) 2>/dev/null; (echo "clock $(date +%s) $(cut -d" " -f1 /proc/uptime)"; while :; do t=$(cut -d" " -f1 /proc/uptime); for i in /proc/aaudio/instances/*; do case $(readlink $i) in */gain/*) echo "$t $(basename $i) $(tr " " "\n" <$i/prop | grep -E "^(gain|current-gain|fade-gain|final-gain|target-gain|channel|mute-input|mute-output)=" | sed "s/(int)//; s/(bool)//" | tr "\n" " ")";; esac; done; sleep 0.5; done) >/tmp/tvplay-gain 2>/dev/null </dev/null & echo $! >/tmp/tvplay-gain.pid'
+fi
 # the system log during the playback (it rotates quickly), for the audio service's codec reports
 tv 'kill $(cat /tmp/tvplay-syslog.pid 2>/dev/null) 2>/dev/null; tail -F -n 0 /var/log/messages >/tmp/tvplay-syslog 2>/dev/null </dev/null & echo $! >/tmp/tvplay-syslog.pid'
 echo "player from $(date +%s.%3N)"
@@ -100,6 +104,10 @@ wait "$player" || true
 tv 'v=$(amixer -c 0 cget name="Sndout EARC Outputtype" | sed -n "s/.*: values=//p"); echo "eARC after stop: $v"'
 echo "--- the audio service's input codec and eARC output codec (audiooutputd NL_SOUND):"
 tv 'kill $(cat /tmp/tvplay-syslog.pid) 2>/dev/null; grep -a "NL_SOUND\|NL_MEDIA_INFO" /tmp/tvplay-syslog | sed "s/.*\(NL_[A-Z_]*\) /\1 /"' || true
+if [[ -n ${GAINS:-} ]]; then
+	echo "--- DSP gain modules during playback (TV uptime s, instance, values; 8388608 = 0 dB), changes only:"
+	tv 'kill $(cat /tmp/tvplay-gain.pid) 2>/dev/null; awk "/^clock/ {print; next} {v = \$0; sub(/^[^ ]+ [^ ]+ /, \"\", v); if (last[\$2] != v) {print; last[\$2] = v}}" /tmp/tvplay-gain; rm -f /tmp/tvplay-gain /tmp/tvplay-gain.pid'
+fi
 echo "--- /tmp/earcpass.log"
 tv 'cat /tmp/earcpass.log'
 if [[ -n $rec ]]; then
