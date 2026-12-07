@@ -29,6 +29,9 @@
  * The streaming thread checks eARC as the data goes out and asks a reporter thread for a report
  * when needed: LG offers no event for the eARC mode.
  *
+ * LG's demuxers drop TrueHD and DTS tracks outside MKV; patched copies of them, built from LG's
+ * webOS 26 source (scripts/build-demuxers.sh), hand them over.
+ *
  * Log: /tmp/earcpass.log
  */
 #define _GNU_SOURCE
@@ -342,6 +345,7 @@ typedef struct
   gboolean receiver_ok;         /* the receiver can take this stream as a bitstream */
   gboolean swap_clfe;
   gint direct;                  /* one frame per input buffer so far: -1 none seen yet */
+  guint skip;                   /* bytes to drop at the start of each input buffer */
   gint rate;                    /* the input's sample rate */
   guint64 frames_in, frames_bad, bursts;
   long earc[5];                 /* last eARC output type logged */
@@ -407,6 +411,7 @@ G_DEFINE_TYPE (GstEarcPass, gst_earc_pass, GST_TYPE_ELEMENT);
 
 static GstStaticPadTemplate sink_template = GST_STATIC_PAD_TEMPLATE ("sink", GST_PAD_SINK,
     GST_PAD_ALWAYS, GST_STATIC_CAPS ("audio/x-true-hd; audio/x-gst-fourcc-mlpa; audio/x-dts; "
+        "audio/x-dtsh; audio/x-dtsl; audio/x-private1-dts; "
         "audio/x-unknown, codec-id=(string){ A_TRUEHD, A_DTS }"));
 
 static GstStaticPadTemplate src_template = GST_STATIC_PAD_TEMPLATE ("src", GST_PAD_SRC,
@@ -711,6 +716,27 @@ sink_unhook (GstEarcPass * self)
     gst_object_unref (self->top);
     self->top = NULL;
   }
+}
+
+/* the demuxers in this pipeline, by factory name ("qtdemux", ...; g_free it) */
+static gchar *
+demuxers (GstEarcPass * self)
+{
+  GString *names = g_string_new (NULL);
+  if (!self->top)
+    return g_string_free (names, FALSE);
+  GstIterator *it = gst_bin_iterate_recurse (self->top);
+  GValue v = G_VALUE_INIT;
+  while (gst_iterator_next (it, &v) == GST_ITERATOR_OK) {
+    GstElementFactory *f = gst_element_get_factory (GST_ELEMENT (g_value_get_object (&v)));
+    const gchar *klass = f ? gst_element_factory_get_metadata (f, GST_ELEMENT_METADATA_KLASS) : NULL;
+    if (klass && strstr (klass, "Demux"))
+      g_string_append_printf (names, "%s%s", names->len ? ", " : "", GST_OBJECT_NAME (f));
+    g_value_reset (&v);
+  }
+  g_value_unset (&v);
+  gst_iterator_free (it);
+  return g_string_free (names, FALSE);
 }
 
 /* A node of the DSP's module graph from its name in /proc/aaudio/dot_module_connection:
@@ -1336,15 +1362,19 @@ chain (GstPad * pad, GstObject * parent, GstBuffer * buf)
   GstClockTime pts = GST_BUFFER_PTS (buf);
   GstMapInfo map;
   if (gst_buffer_map (buf, &map, GST_MAP_READ)) {
-    if (self->direct)           /* from the first buffer that is not one frame on: the parser */
-      self->direct = whole_frame (self->codec, map.data, map.size);
-    if (self->bitstream) {
-      split (self, self->parser, self->pctx, pack_frame, map.data, map.size, pts);
-      avio_flush (self->mux->pb);
-    } else {
-      split (self, self->dparser, self->dpctx, decode_frame, map.data, map.size, pts);
+    if (map.size > self->skip) {
+      const guint8 *data = map.data + self->skip;
+      gsize size = map.size - self->skip;
+      if (self->direct)         /* from the first buffer that is not one frame on: the parser */
+        self->direct = whole_frame (self->codec, data, size);
+      if (self->bitstream) {
+        split (self, self->parser, self->pctx, pack_frame, data, size, pts);
+        avio_flush (self->mux->pb);
+      } else {
+        split (self, self->dparser, self->dpctx, decode_frame, data, size, pts);
+      }
+      self->frames_in++;
     }
-    self->frames_in++;
     gst_buffer_unmap (buf, &map);
   }
   gst_buffer_unref (buf);
@@ -1376,12 +1406,18 @@ sink_event (GstPad * pad, GstObject * parent, GstEvent * event)
       gst_event_parse_caps (event, &caps);
       GstStructure *s = gst_caps_get_structure (caps, 0);
       const gchar *id = gst_structure_get_string (s, "codec-id");
-      gboolean dts = gst_structure_has_name (s, "audio/x-dts") || (id && !strcmp (id, "A_DTS"));
+      const gchar *name = gst_structure_get_name (s);
+      gboolean dvd = !strcmp (name, "audio/x-private1-dts");
+      gboolean dts = g_str_has_prefix (name, "audio/x-dts") || dvd || (id && !strcmp (id, "A_DTS"));
+      /* DVD audio (VOB): each buffer starts with the 2-byte first access unit pointer of the
+       * private stream 1 header, which psdemux leaves for the decoder */
+      self->skip = dvd ? 2 : 0;
       self->rate = 48000;
       gst_structure_get_int (s, "rate", &self->rate);
-      gchar *str = gst_caps_to_string (caps);
-      elog ("earcpass %s: input %s", PACKAGE_VERSION, str);
+      gchar *str = gst_caps_to_string (caps), *from = demuxers (self);
+      elog ("earcpass %s: input %s, from %s", PACKAGE_VERSION, str, from[0] ? from : "?");
       g_free (str);
+      g_free (from);
       self->codec = dts ? AV_CODEC_ID_DTS : AV_CODEC_ID_TRUEHD;
       gst_event_unref (event);
       self->receiver_ok = receiver_takes (self->codec);

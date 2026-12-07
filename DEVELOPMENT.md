@@ -9,24 +9,48 @@ LG's app playback runs in `starfish-media-pipeline` (`playbin3`): LG's demuxer, 
 then LG's audio sink (GstLgAudioRender), which the resource manager binds to an audio decoder port
 (ADEC0/1) of the DSP. There is no decoder for TrueHD or DTS. The element `earcpass`
 (`src/gstearcpass.c`) is registered with rank PRIMARY + 20 for `audio/x-true-hd`, `audio/x-dts`,
-Matroska's `A_TRUEHD`/`A_DTS` and MP4's `audio/x-gst-fourcc-mlpa` (TrueHD), so decodebin3 plugs it
-in as that decoder. It is installed
+`audio/x-dtsh`, `audio/x-dtsl`, `audio/x-private1-dts` (VOB), Matroska's `A_TRUEHD`/`A_DTS` and
+MP4's `audio/x-gst-fourcc-mlpa` (TrueHD), so decodebin3 plugs it in as that decoder. It is installed
 through a GStreamer registry overlay (`tv/gst-overlay.sh`, shared with webos-dovi-l5fix): LG's
 pipelines read only their registry file, so the overlay builds a copy that also lists the extra
 plugin directories, checks that no stock element was lost and bind-mounts it over LG's file; a boot
 hook applies it again at every boot.
 
-### Blu-ray M2TS
+### LG's demuxers
 
-LG's `tsdemux` has the Blu-ray TrueHD stream type compiled out and no DTS, so from M2TS the player
-gets an AC-3 track or no sound. `earctsdemux` (`scripts/build-tsdemux.sh`) is LG's own demuxer from
-its published webOS 25 source (GStreamer 1.24.0), patched: the TrueHD substream (0x72) is exposed,
-DTS is built in and on, and the Blu-ray DTS types keep both PES substreams (core 0x71 and the DTS-HD
-extension 0x72). Every name is changed (element, plugin, GTypes, debug categories) so it loads next
-to the stock plugin, and it ranks one above stock `tsdemux`, for 192-byte packets only: other
-transport streams (HLS segments, IPTV, recordings, most `.ts` files) stay with LG's demuxer and its
-live-stream handling, which this older source lacks. The Blu-ray stream types need the HDMV
-registration of BDAV streams anyway.
+Outside MKV, LG's demuxers drop TrueHD and DTS tracks: LG builds them without DTS ("Disable DTS
+audio codec ... since 25Y model" in LG's source history) and has the Blu-ray TrueHD case compiled
+out. `scripts/build-demuxers.sh` builds patched copies of the four plugins from LG's published
+webOS 26 source (LG Open Source Center, OLED65G6PSA, "webOS26 WO 2.0", GStreamer 1.24.10, the
+version on the TV): `libgstisomp4.so` (MP4/MOV), `libgstmpegtsdemux.so` (TS, M2TS),
+`libgstavi.so` and `libgstmpegpsdemux.so` (VOB/MPG). They are built with the switches the TV's own
+binaries show (their switch-only messages are all in them): Dolby Vision, IAMF, zlib, push-mode
+trick play and the DASH secure path in qtdemux, push-mode trick play in avidemux, the "commercial"
+properties (`streaming-mode`, `set-duration`, which LG's player sets) in tsdemux; and with DTS:
+
+- DTS on by default and no longer asked of LG's player (`dts-support` smart property, which it
+  answers no since the 2025 models);
+- tsdemux: the Blu-ray TrueHD substream (0x72) exposed, both substreams of Blu-ray DTS kept (core
+  0x71, DTS-HD extension 0x72), and stream types 0x83/0x82 outside Blu-ray taken as TrueHD/DTS when
+  the stream has no registration and the program is not ATSC (0x83 stays LPCM where LG takes it as
+  such: Miracast, an LPCM descriptor).
+- avidemux: the DTS WAVE format (0x2001, also as the subformat of WAVE_FORMAT_EXTENSIBLE, which
+  multichannel AVI uses) mapped in the demuxer, because LG's shared riff library (not replaced)
+  maps no DTS either. LG's `avibin` (gst-plugins-cool), which claims AVI files, wraps avidemux.
+
+`earcpass` drops the 2-byte first access unit pointer that psdemux leaves at the start of each
+DVD audio buffer (`audio/x-private1-dts`).
+
+Plugin and element names stay LG's, so LG's player, which treats `qtdemux`, `tsdemux` and
+`mpegpsdemux` by name, handles them as its own. `tv/lg-demuxers.sh` bind-mounts the copies over
+LG's files (boot hook `20-earcpass`, before the overlay's `30-gst-overlay`, whose rebuild picks up
+the changed files); `install.sh` first checks that each copy loads, and puts LG's back if the
+overlay build fails. All files of these containers, streams included, go through the copies.
+
+This rests on two conditions of the TV it is made for: its firmware is not updated (the copies are
+of LG's code for 43.21.98; after an update they would replace newer versions), and
+dts_restore_plus is not installed (it bind-mounts its own copies over the same files). There is no
+check of LG's files against the firmware, by decision: the user keeps the firmware.
 
 ### Mode
 
@@ -100,8 +124,8 @@ thread checks that eARC carries multichannel PCM and otherwise asks the reporter
 | Path | |
 |---|---|
 | `src/gstearcpass.c` | the element |
-| `scripts/build-tsdemux.sh` | `earctsdemux`: fetches LG's source, patches it, builds and checks it |
-| `tv/` | installer, uninstaller, default settings, the registry overlay and its boot hook |
+| `scripts/build-demuxers.sh` | the copies of LG's demuxer plugins: fetches LG's source, patches, builds and checks them |
+| `tv/` | installer, uninstaller, default settings, `lg-demuxers.sh` and its boot hook, the registry overlay and its boot hook |
 | `scripts/` | build container steps, packaging, `tv-dev.sh` |
 | `tests/` | the test player app and scripts (below) |
 | `cross/` | `glibconfig.h` for the 32-bit ARM target |
@@ -114,20 +138,19 @@ alias run='podman run --rm --network host -v "$PWD":/src:Z -w /src webos-earc-pa
 scripts/fetch-sysroot.sh root@TV      # the TV's libraries, for linking only
 run scripts/ffmpeg.sh                 # minimal static FFmpeg: build/armv7/ffmpeg
 run scripts/cross-build.sh            # build/armv7/libgstearcpass.so
-run scripts/build-tsdemux.sh          # build/armv7/libgstearctsdemux.so (see its header first)
+run scripts/build-demuxers.sh         # build/armv7/lg/*.so (downloads LG's source the first time)
 run scripts/package.sh                # build/dist/webos-earc-passthrough-VERSION-armv7.tar.gz
 ```
 
 The cross builds link against the TV's own libraries with `--no-undefined`, so a symbol the TV
-lacks fails at build time; the demuxer also needs a few more of the TV's libraries, copied once as
-its script's header shows. Target: 32-bit ARM, soft-float ABI. As built here, `earcpass` needs
-glibc ≥ 2.38 (FFmpeg's math functions, from the container's headers), GLib ≥ 2.56 and
-GStreamer ≥ 1.18; `earctsdemux` needs glibc ≥ 2.34, GLib ≥ 2.64 and LG's GStreamer 1.24 libraries
-(it calls LG's `gst_element_get_smart_properties`). Each build prints the newest glibc symbol it
-uses.
+lacks fails at build time. Target: 32-bit ARM, soft-float ABI, glibc ≥ 2.38 as built here (from the
+container's headers). `earcpass` needs GLib ≥ 2.56 and GStreamer ≥ 1.18; the demuxer copies need
+LG's GStreamer 1.24.10 libraries (they call LG's additions such as
+`gst_element_get_smart_properties`). Each build prints the newest glibc symbol it uses.
 
-`scripts/tv-dev.sh install|remove TV` puts fresh builds of both plugins on a TV that already has
-the overlay and stops idle pre-started pipelines, so the next playback loads them.
+`scripts/tv-dev.sh install|remove TV` puts fresh builds on a TV that already has the overlay
+(earcpass into it, the demuxer copies bound over LG's) and stops idle pre-started pipelines, so the
+next playback loads them.
 
 ## Testing on a TV
 
@@ -141,7 +164,8 @@ apps do and reports what reached the receiver:
   or `track:N` to change the audio track). With `TVPLAY_PAUSED=1` it only loads the file until a
   `play` step, as a player does while it buffers.
 - The script sets the sound output (`OUT`, default `external_arc`) and digital output
-  (`OUT_DIGITAL`, default `passThrough`), turns the screen off, and restores the settings afterwards.
+  (`OUT_DIGITAL`, default `passThrough`), keeps the screen off during and after the playback (the
+  TV is an OLED; launching the player wakes it), and restores the settings afterwards.
 - It prints the eARC output type during and after playback, the audio service's codec reports
   (`NL_SOUND` lines from the system log) and the plugin log.
 - `SOUNDBAR=host` reads the input format an LG network soundbar reports (`tests/soundbar.py`, LG's
@@ -159,11 +183,11 @@ TV then routes and reports audio differently.
 `tests/suite.py --tv HOST --soundbar HOST [--mic DEVICE] [--only ID,...]` runs the whole matrix:
 each TV setting (digital output Pass Through, Auto, PCM, and passthrough turned off in
 `earcpass.conf`) with each codec (TrueHD Atmos, DTS core, DTS-HD MA, DTS:X), each container (MKV,
-MP4, Blu-ray M2TS, 188-byte TS), and each operation (pause, resume, seek, start after a long load,
+MP4, Blu-ray M2TS, 188-byte TS, AVI, VOB), and each operation (pause, resume, seek, start after a long load,
 change of audio track, change of the digital output during playback) on at least one of them,
 with E-AC3 as LG's own reference. It works out what each phase should give from the plugin's
 rules, sets the soundbar's volume once (`--volume`, default 3) and writes
-`build/suite/report-earcpass.md` and `report-earctsdemux.md`: per phase the plugin's mode, the
+`build/suite/report-earcpass.md` and `report-demuxers.md`: per phase the plugin's mode, the
 format the soundbar showed and how long it took to lock, whether the microphone heard the expected
 track, and pass or fail. `--report-only` writes the reports again from the logs. Its samples (in
 `build/samples`, names in `CASES`) are 30 s clips with a video track: `av-truehd-atmos.mkv`/`.mp4`/

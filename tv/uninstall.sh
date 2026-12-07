@@ -1,12 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Remove earcpass from a rooted LG webOS TV. Other plugins listed in the shared overlay keep
-# working; the overlay and its boot hook are removed only when no plugin directory is left.
+# Remove webos-earc-passthrough from a rooted LG webOS TV: LG's own demuxer plugins come back, and
+# other plugins listed in the shared overlay keep working; the overlay and its boot hook are
+# removed only when no plugin directory is left.
 set -eu
 D=/media/developer/earcpass
 B=/var/lib/webosbrew
 
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+[ -f "$D/lg-demuxers.sh" ] && sh "$D/lg-demuxers.sh" unbind
+rm -f "$B/init.d/20-earcpass"
 if [ -f "$B/gst-overlay.dirs" ]; then
 	grep -vx "$D/plugins" "$B/gst-overlay.dirs" >"$B/gst-overlay.dirs.tmp" || true
 	mv "$B/gst-overlay.dirs.tmp" "$B/gst-overlay.dirs"
@@ -19,4 +22,9 @@ else
 	echo "no overlay plugins left; overlay and boot hook removed"
 fi
 rm -rf "$D"
-echo "earcpass removed; new playbacks no longer use it"
+# pre-started idle pipelines still hold the removed plugins: stop them
+for p in $(pidof starfish-media-pipeline); do
+	n=$(for t in /proc/$p/task/*; do cat "$t/comm" 2>/dev/null; done | grep -vxE 'starfish-media-|tLibSystrim|tFragmentation' | wc -l)
+	[ "$n" -eq 0 ] && kill "$p" && echo "stopped idle pipeline $p"
+done
+echo "webos-earc-passthrough removed; new playbacks use LG's own plugins"

@@ -78,19 +78,31 @@ CASES = [
      "wait:7,track:1,wait:7,track:0,wait:7", False, 26),
     ("E31", "earcpass", "P", "av-eac3.mkv", "播放中改数字输出（对照：电视自己的格式）",
      "wait:7,digital:auto,wait:8", False, 20),
-    ("T01", "earctsdemux", "P", "real-truehd.m2ts", "播放", "", False, 15),
-    ("T02", "earctsdemux", "P", "real-dtshd.m2ts", "播放", "", False, 15),
-    ("T03", "earctsdemux", "A", "real-truehd.m2ts", "播放", "", False, 15),
-    ("T04", "earctsdemux", "A", "real-dtshd.m2ts", "播放", "", False, 15),
-    ("T05", "earctsdemux", "C", "real-truehd.m2ts", "播放", "", False, 15),
-    ("T06", "earctsdemux", "P", "real-truehd.m2ts", "暂停 / 继续 / 跳转", STEPS_BD, False, 30),
-    ("T07", "earctsdemux", "P", "real-dtshd.m2ts", "暂停 / 继续 / 跳转", STEPS_BD, False, 30),
-    ("T08", "earctsdemux", "P", "real-truehd.m2ts", "加载 8 秒后才播放", LOAD, True, 24),
-    ("T09", "earctsdemux", "P", "real-truehd.m2ts", "切换音轨", "wait:8,track:1,wait:8,track:0,wait:8",
+    ("T01", "demuxers", "P", "real-truehd.m2ts", "播放", "", False, 15),
+    ("T02", "demuxers", "P", "real-dtshd.m2ts", "播放", "", False, 15),
+    ("T03", "demuxers", "A", "real-truehd.m2ts", "播放", "", False, 15),
+    ("T04", "demuxers", "A", "real-dtshd.m2ts", "播放", "", False, 15),
+    ("T05", "demuxers", "C", "real-truehd.m2ts", "播放", "", False, 15),
+    ("T06", "demuxers", "P", "real-truehd.m2ts", "暂停 / 继续 / 跳转", STEPS_BD, False, 30),
+    ("T07", "demuxers", "P", "real-dtshd.m2ts", "暂停 / 继续 / 跳转", STEPS_BD, False, 30),
+    ("T08", "demuxers", "P", "real-truehd.m2ts", "加载 8 秒后才播放", LOAD, True, 24),
+    ("T09", "demuxers", "P", "real-truehd.m2ts", "切换音轨", "wait:8,track:1,wait:8,track:0,wait:8",
      False, 28),
-    ("T10", "earctsdemux", "P", "real-dtshd.m2ts", "切换音轨", "wait:8,track:1,wait:10", False, 22),
-    ("T11", "earctsdemux", "P", "av-truehd-atmos.ts", "播放（范围外：188 字节 TS）", "", False, 15),
-    ("T12", "earctsdemux", "P", "av-dtshd-ma2.ts", "播放（范围外：188 字节 TS）", "", False, 15),
+    ("T10", "demuxers", "P", "real-dtshd.m2ts", "切换音轨", "wait:8,track:1,wait:10", False, 22),
+    ("T11", "demuxers", "P", "av-truehd-atmos.ts", "播放", "", False, 15),
+    ("T12", "demuxers", "P", "av-dtshd-ma2.ts", "播放", "", False, 15),
+    ("T13", "demuxers", "A", "av-truehd-atmos.ts", "播放", "", False, 15),
+    ("T14", "demuxers", "P", "probe-dtshd.mp4", "播放", "", False, 15),
+    ("T15", "demuxers", "A", "probe-dtshd.mp4", "播放", "", False, 15),
+    ("T16", "demuxers", "P", "probe-dtshd.mp4", "暂停 / 继续 / 跳转", "wait:7,pause:5,play:6,seek:12000,wait:6",
+     False, 28),
+    ("T17", "demuxers", "P", "probe-dts3.avi", "播放", "", False, 15),
+    ("T18", "demuxers", "A", "probe-dts3.avi", "播放", "", False, 15),
+    ("T19", "demuxers", "P", "probe-dts.vob", "播放", "", False, 15),
+    ("T20", "demuxers", "A", "probe-dts.vob", "播放", "", False, 15),
+    ("T21", "demuxers", "P", "ctl-eac3.mp4", "播放（对照：电视自己的格式）", "", False, 15),
+    ("T22", "demuxers", "P", "ctl-eac3.ts", "播放（对照：电视自己的格式）", "", False, 15),
+    ("T23", "demuxers", "P", "probe-ac3.avi", "播放（对照：电视自己的格式）", "", False, 15),
 ]
 OURS = ("truehd", "dts")
 PHASE_NAMES = {"load": "加载中（未播放）", "start": "开始", "pause": "暂停", "resume": "继续", "seek": "跳转", "track": "换音轨",
@@ -181,7 +193,8 @@ def same_content(path, out, n):
 
 
 def container(sample):
-    return {"mkv": "MKV", "mp4": "MP4", "m2ts": "Blu-ray M2TS", "ts": "TS（188 字节）"}[
+    return {"mkv": "MKV", "mp4": "MP4", "m2ts": "Blu-ray M2TS", "ts": "TS（188 字节）", "avi": "AVI",
+            "vob": "VOB（DVD）"}[
         sample.rsplit(".", 1)[1]]
 
 
@@ -251,7 +264,7 @@ def parse(out, cid):
     tv_tz = datetime.timezone(datetime.timedelta(hours=int(z[:3]), minutes=int(z[0] + z[3:5])))
     off = meta["offset"]
     r = {"soundbar": [], "steps": [], "status": [], "modes": [], "earc": [], "inputs": [],
-         "not_taken": 0, "libs": [], "errors": [], "plugin": []}
+         "not_taken": 0, "libs": [], "errors": [], "plugin": [], "lg": {}}
 
     def fix(t):  # a time of day just after midnight belongs to the next day
         return t + 86400 if t < meta["start"] - 3600 else t
@@ -260,7 +273,8 @@ def parse(out, cid):
     for line in text.splitlines():
         if line.startswith("--- "):
             section = "libs" if "libraries in use" in line else "plugin" if "earcpass.log" in line \
-                else "mic" if line.startswith("--- microphone") else None
+                else "mic" if line.startswith("--- microphone") else "lg" if "LG demuxer plugins" in line \
+                else None
             if section == "mic":
                 r["mic_summary"] = line.split(": ", 1)[1]
             continue
@@ -278,6 +292,8 @@ def parse(out, cid):
                 r["errors"].append(line.split("ERROR", 1)[1].strip())
         elif m := re.match(r"eARC during playback: (.*)", line):
             r["earc_during"] = m[1].strip()
+        elif section == "lg" and (m := re.match(r"(bound|LG's) +(libgst\w+\.so)", line)):
+            r["lg"][m[2]] = m[1] == "bound"
         elif section == "libs" and (m := re.match(r"(\d+), (\d+): (.*)", line)):
             r["libs"].append((int(m[1]), int(m[2]), m[3].split()))
         elif section == "plugin" and (m := re.match(r"(\d\d:\d\d:\d\d)\.(\d{3}) \[\d+\] (.*)", line)):
@@ -313,7 +329,6 @@ def expected_format(mode, track, setting):
 def phases_of(case, tracks, r):
     """the phases of a playback with their expected state (the plugin's rules)"""
     cid, plugin, setting, sample, op, steps, load, secs = case
-    out_of_scope = sample.endswith(".ts")
     app0 = r.get("app0")
     playing = [s for s in r["status"] if s[1] == "playing"]
     stops = [s for s in r["status"] if s[1].startswith('command {"cmd":"stop"')]
@@ -325,8 +340,6 @@ def phases_of(case, tracks, r):
     cur = 0
 
     def start_mode(t):
-        if out_of_scope:
-            return "none"
         if t["codec"] in OURS:
             return "bitstream" if sett == "P" else "decoding"
         return "lg"
@@ -480,10 +493,10 @@ def evaluate(case, r, tracks, labels, levels, same):
     if r["errors"]:
         fails.append("播放器报错：" + "; ".join(r["errors"]))
     busy = max(r["libs"], key=lambda x: x[1])[2] if r["libs"] else []
-    if sample.endswith(".m2ts") and "libgstearctsdemux.so" not in busy:
-        fails.append("播放进程没有加载 earctsdemux")
-    if sample.endswith(".ts") and "libgstearctsdemux.so" in busy:
-        fails.append("188 字节 TS 不应由 earctsdemux 读取")
+    lib = {"mp4": "libgstisomp4.so", "ts": "libgstmpegtsdemux.so", "m2ts": "libgstmpegtsdemux.so",
+           "avi": "libgstavi.so", "vob": "libgstmpegpsdemux.so"}.get(sample.rsplit(".", 1)[1])
+    if lib and not r["lg"].get(lib):
+        fails.append(f"{lib} 没有换成本项目的版本")
     if len(ph) == 1 and steps == "" and ph[0]["mode"] in ("bitstream", "decoding"):
         e = r.get("earc_during", "")
         v = e.split(",")
@@ -523,7 +536,7 @@ def report(plugin, results, env, path):
     ok = sum(1 for x in rows if not x["fails"])
     L = []
     title = {"earcpass": "earcpass（TrueHD / DTS 直通与解码）",
-             "earctsdemux": "earctsdemux（Blu-ray M2TS 读取 TrueHD / DTS）"}[plugin]
+             "demuxers": "LG 读取器副本（MP4、TS、Blu-ray M2TS、AVI、VOB 里的 TrueHD / DTS）"}[plugin]
     L.append(f"# 测试报告：{title}\n")
     L.append(f"- 时间：{env['date']}；结果：**{ok}/{len(rows)} 通过**")
     L.append(f"- 电视：{env['tv']}；回音壁：LG S80TR（eARC），音量 {env['volume']}；mic：{env['mic']}，放在音箱前")
@@ -672,7 +685,7 @@ def main():
                         for i in range(len(labels)) if len({labels[j] for j in range(len(labels)) if same[i][j]}) > 1})
         results.append({"case": c, "r": r, "phases": ph, "fails": fails, "busy": busy, "tracks": tracks,
                         "log": str(out / f"{c[0]}.log"), "twins": twins})
-    for plugin in ("earcpass", "earctsdemux"):
+    for plugin in ("earcpass", "demuxers"):
         path = out / f"report-{plugin}.md"
         report(plugin, results, env, path)
         print(path)

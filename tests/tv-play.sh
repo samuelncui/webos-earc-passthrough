@@ -35,6 +35,7 @@ p_dig=$(grep -o '"soundOutputDigital":"[^"]*"' <<<"$prev" | cut -d'"' -f4)
 sb_vol=
 # the soundbar volume is set and restored with the TV's output in place and settled: switching
 # between TV speakers + soundbar and soundbar only changes the soundbar's volume too
+screen_guard=
 restore() {
 	luna luna://com.webos.service.apiadapter/audio/changeSoundOutput "{\"output\":\"$p_out\"}" >/dev/null
 	luna luna://com.webos.settingsservice/setSystemSettings "{\"category\":\"sound\",\"settings\":{\"soundOutputDigital\":\"$p_dig\"}}" >/dev/null
@@ -44,6 +45,11 @@ restore() {
 		python3 -I "$HERE/soundbar.py" "$SOUNDBAR" --volume "$sb_vol" >/dev/null &&
 			log "soundbar volume back to $sb_vol" || log "WARNING: soundbar volume not restored to $sb_vol"
 	fi
+	if [[ -n $screen_guard ]]; then
+		tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; rm -f /tmp/tvplay-screen.pid /tmp/tvplay-ps'
+	fi
+	luna luna://com.webos.service.tvpower/power/turnOffScreen '{}' >/dev/null
+	log "screen off"
 }
 trap restore EXIT
 if [[ -n ${SOUNDBAR:-} && -n ${SOUNDBAR_VOL:-} ]]; then
@@ -65,8 +71,10 @@ scp -q -o BatchMode=yes "$HERE/tv-app.py" "root@$host:/tmp/"
 tv "rm -rf /tmp/tvplay-player"
 scp -q -r -o BatchMode=yes "$HERE/player" "root@$host:/tmp/tvplay-player"
 tv ': >/tmp/earcpass.log'
-# the test needs no picture: keep the screen off (it stays off; any remote key turns it on)
-luna luna://com.webos.service.tvpower/power/turnOffScreen '{}' >/dev/null
+# The TV is an OLED: keep the screen off for the whole test (launching the player wakes it), and
+# off afterwards (see restore).
+tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; (while :; do f=/tmp/tvplay-ps; luna-send -i luna://com.webos.service.tvpower/power/getPowerState "{}" >$f 2>&1 & p=$!; sleep 1; kill $p 2>/dev/null; if grep -q "\"Active\"" $f; then luna-send -i luna://com.webos.service.tvpower/power/turnOffScreen "{}" >/dev/null 2>&1 & q=$!; sleep 1; kill $q 2>/dev/null; fi; sleep 1; done) >/dev/null 2>&1 </dev/null & echo $! >/tmp/tvplay-screen.pid'
+screen_guard=1
 sleep 2
 
 rec=
@@ -97,6 +105,7 @@ echo "--- sample rate converters during playback:"
 for i in /proc/aaudio/instances/*; do t=$(readlink $i); case $t in *srcbin*) echo "$(basename $i) -> $t: $(ls $i | tr "\n" " ")"; for f in $i/*; do [ -f "$f" ] && echo "    $(basename $f): $(head -c 200 "$f" 2>/dev/null | tr "\n" " ")"; done;; esac; done
 echo "--- media pipeline libraries in use (pid, threads: demuxers, earcpass, LG decoders):"
 for p in $(pidof starfish-media-pipeline); do l=$(grep -oE "libgst[a-z0-9_]*(earc|demux|matroska|isomp4|audiodec)[a-z0-9_]*\.so" /proc/$p/maps | sort -u | tr "\n" " "); [ -n "$l" ] && echo "$p, $(ls /proc/$p/task | wc -l): $l"; done
+echo "--- LG demuxer plugins:"; sh /media/developer/earcpass/lg-demuxers.sh status 2>/dev/null || echo none
 echo "--- audio service connections during playback:"
 f=/tmp/tvplay-umi; luna-send -i luna://com.webos.service.audio/UMI/getStatus "{}" >$f 2>&1 & p=$!; sleep 1.2; kill $p 2>/dev/null; head -c 1500 $f; echo; rm -f $f'
 wait "$player" || true
