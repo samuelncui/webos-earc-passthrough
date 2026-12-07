@@ -150,7 +150,8 @@ apps do and reports what reached the receiver:
 - `MIC_REC=out.wav` records the room with a microphone next to the speakers (`MIC`, default
   `plughw:0,0`); `tests/mic.py` then matches every 3 s of it against each audio track of the
   sample (cross-correlation), which tells when which track was heard.
-- It also lists the demuxer and decoder libraries the playing pipeline has loaded.
+- It also lists the demuxer and decoder libraries the playing pipeline has loaded; `GAINS=1` also
+  records the DSP's gain modules (`/proc/aaudio/instances/*/prop`) every 0.5 s.
 
 Test in an app: playback through the media service without an app window has no focus, and the
 TV then routes and reports audio differently.

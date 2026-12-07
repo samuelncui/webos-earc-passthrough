@@ -421,7 +421,7 @@ def mic_in(r, p, labels, levels, stream):
             pos = media_pos(r, r["mic_from"] + w["t"])
             seg = levels[stream][int(pos / 0.5):int((pos + m["window"]) / 0.5)] if pos is not None else []
             lvl = 10 * np.log10(np.mean(np.power(10, np.array(seg) / 10))) if seg else 0.0
-            if lvl >= QUIET:
+            if lvl >= QUIET or w["heard"]:  # a quiet passage still heard counts
                 loud.append(w)
         quiet = len(ws) - len(loud)
         ws = loud
@@ -534,7 +534,7 @@ def report(plugin, results, env, path):
     L.append("- 能否听到：mic 录音每 0.5 秒取 3 秒窗口，与样片每条音轨做互相关（tests/mic.py）；相关 ≥ 0.3，"
              "或 ≥ 0.12 且相邻窗口在同一音轨里的位置前后衔接，记为听到（实测静音时相关不超过 0.09，位置随机跳）。括号里是匹配到的音轨和高出底噪的分贝数。每个阶段开头留出回音壁锁定的时间"
              "（开始、换音轨、改设置 3 秒，继续、跳转 2 秒）；片源本身安静（该音轨在 150 Hz–3.5 kHz 的电平"
-             "低于 −33 dB，按播放器报告的播放位置算）的窗口不计。")
+             "低于 −33 dB，按播放器报告的播放位置算）而又没听到的窗口不计。")
     L.append("- 判定：每个阶段的回音壁显示、是否听到（暂停和加载中应无声）、插件模式序列、未打包帧数为 0、播放器无报错，"
              "单阶段用例另查 eARC 输出类型；预期由插件规则推出（直通只在播放开始时进入；直通中换 TrueHD/DTS "
              "音轨保持直通；播放中途进来的、或设置改回直通，都解码到下次播放）。\n")
@@ -578,11 +578,11 @@ def report(plugin, results, env, path):
     for x in rows:
         cid, _, setting, sample, op, steps, load, secs = x["case"]
         if op == "播放" and setting in ("P", "A") and x["phases"] and x["phases"][0]["mic"] \
-                and x["phases"][0]["mic"].get("n"):
-            pairs.setdefault(sample, {})[setting] = (cid, x["phases"][0]["mic"]["level"])
+                and x["phases"][0]["mic"].get("heard"):
+            pairs.setdefault(sample, {})[setting] = (cid, x["phases"][0]["mic"]["over"])
     pairs = {k: v for k, v in pairs.items() if len(v) == 2}
     if pairs:
-        L.append("## 直通与解码的响度（同一文件、同一段，mic 电平高于底噪）\n")
+        L.append("## 直通与解码的响度（同一文件、同一段；听到片源的窗口的 mic 电平，高于底噪）\n")
         L.append("| 文件 | 直通 | 解码（自动） | 差 |")
         L.append("|---|---|---|---|")
         for sample, v in pairs.items():
