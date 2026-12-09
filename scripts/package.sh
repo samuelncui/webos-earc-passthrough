@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Package the cross-built plugins and the TV scripts into a release tarball:
 #   build/dist/webos-earc-passthrough-VERSION-armv7.tar.gz (+ .sha256)
-# Run after scripts/ffmpeg.sh, scripts/cross-build.sh and scripts/build-demuxers.sh.
+# Run after scripts/ffmpeg.sh, scripts/cross-build.sh and scripts/build-lg-plugins.sh.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VERSION=$(cat "$ROOT/VERSION")
@@ -11,19 +11,22 @@ SO=$ROOT/build/armv7/libgstearcpass.so
 LG=$ROOT/build/armv7/lg
 FFMPEG_LICENSE=$ROOT/build/ffmpeg-src/COPYING.LGPLv2.1
 [ -f "$SO" ] || { echo "missing $SO: run scripts/cross-build.sh" >&2; exit 1; }
-for f in libgstisomp4.so libgstmpegtsdemux.so libgstavi.so libgstmpegpsdemux.so; do
-	[ -f "$LG/$f" ] || { echo "missing $LG/$f: run scripts/build-demuxers.sh" >&2; exit 1; }
+for f in libgstisomp4.so libgstmpegtsdemux.so libgstavi.so libgstmpegpsdemux.so libgstwavparse.so \
+	libgsttypefindfunctions.so libgstaudioparsers.so lib/libgstriff-1.0.so.0.2410.0 res/libgstadaptiveng.so; do
+	[ -f "$LG/$f" ] || { echo "missing $LG/$f: run scripts/build-lg-plugins.sh" >&2; exit 1; }
 done
 [ -f "$FFMPEG_LICENSE" ] || { echo "missing $FFMPEG_LICENSE: run scripts/ffmpeg.sh" >&2; exit 1; }
 
 DIST=$ROOT/build/dist
 rm -rf "$DIST/$NAME"
-mkdir -p "$DIST/$NAME/lg"
-cp "$SO" "$ROOT/tv/install.sh" "$ROOT/tv/uninstall.sh" "$ROOT/tv/lg-demuxers.sh" \
+mkdir -p "$DIST/$NAME/lg/lib" "$DIST/$NAME/lg/res"
+cp "$SO" "$ROOT/tv/install.sh" "$ROOT/tv/uninstall.sh" "$ROOT/tv/lg-plugins.sh" \
 	"$ROOT/tv/earcpass-boot" "$ROOT/tv/gst-overlay.sh" "$ROOT/tv/gst-overlay-boot" \
 	"$ROOT/tv/earcpass.conf" "$ROOT/README.md" "$ROOT/LICENSE" "$DIST/$NAME/"
 cp "$LG"/*.so "$DIST/$NAME/lg/"
-OSS=$(sed -n 's/^OSS_FORM="\(.*\)"/\1/p' "$ROOT/scripts/build-demuxers.sh")
+cp "$LG"/lib/* "$DIST/$NAME/lg/lib/"
+cp "$LG"/res/* "$DIST/$NAME/lg/res/"
+OSS=$(sed -n 's/^OSS_FORM="\(.*\)"/\1/p' "$ROOT/scripts/build-lg-plugins.sh")
 {
 	echo "Third-party software in this release"
 	echo "===================================="
@@ -40,11 +43,13 @@ OSS=$(sed -n 's/^OSS_FORM="\(.*\)"/\1/p' "$ROOT/scripts/build-demuxers.sh")
 	echo "  (https://github.com/xbmc/xbmc/pull/30556, GPL-2.0-or-later)."
 	echo "- libgcc parts linked with -static-libgcc are covered by the GCC Runtime Library Exception."
 	echo
-	echo "lg/libgstisomp4.so, lg/libgstmpegtsdemux.so, lg/libgstavi.so and lg/libgstmpegpsdemux.so are"
-	echo "GStreamer plugins (gst-plugins-good and gst-plugins-bad 1.24.10) from LG's published webOS 26"
-	echo "source, LG Open Source Center (https://opensource.lge.com), model OLED65G6PSA, release"
-	echo "\"webOS26 WO 2.0\" ($OSS), member packaging/gstreamer12410.tar.gz, patched and built by"
-	echo "scripts/build-demuxers.sh of webos-earc-passthrough: LGPL-2.1-or-later."
+	echo "lg/libgstisomp4.so, lg/libgstmpegtsdemux.so, lg/libgstavi.so, lg/libgstmpegpsdemux.so, lg/libgstwavparse.so,"
+	echo "lg/libgsttypefindfunctions.so, lg/libgstaudioparsers.so, lg/lib/libgstriff-1.0.so.0.2410.0"
+	echo "and lg/res/libgstadaptiveng.so (LG's gst-adaptive-ng)"
+	echo "are GStreamer plugins and a library (gst-plugins-base, -good, -bad and gst-adaptive-ng 1.24.10) from LG's"
+	echo "published webOS 26 source, LG Open Source Center (https://opensource.lge.com), model"
+	echo "OLED65G6PSA, release \"webOS26 WO 2.0\" ($OSS), member packaging/gstreamer12410.tar.gz,"
+	echo "patched and built by scripts/build-lg-plugins.sh of webos-earc-passthrough: LGPL-2.1-or-later."
 	echo
 	echo "tv/gst-overlay.sh and tv/gst-overlay-boot come from webos-dovi-l5fix"
 	echo "(https://github.com/samuelncui/webos-dovi-l5fix), derived from webos-lghd: LGPL-2.1-or-later."
