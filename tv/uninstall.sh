@@ -1,14 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Remove webos-earc-passthrough from a rooted LG webOS TV: LG's own demuxer plugins come back, and
-# other plugins listed in the shared overlay keep working; the overlay and its boot hook are
-# removed only when no plugin directory is left.
+# Remove webos-earc-passthrough from a rooted LG webOS TV: LG's own GStreamer components come
+# back, and other plugins listed in the shared overlay keep working; the overlay and its boot hook
+# are removed only when no plugin directory is left.
 set -eu
 D=/media/developer/earcpass
 B=/var/lib/webosbrew
 
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
-[ -f "$D/lg-demuxers.sh" ] && sh "$D/lg-demuxers.sh" unbind
+if [ -f "$D/lg-plugins.sh" ]; then sh "$D/lg-plugins.sh" unbind; fi
 rm -f "$B/init.d/20-earcpass"
 if [ -f "$B/gst-overlay.dirs" ]; then
 	grep -vx "$D/plugins" "$B/gst-overlay.dirs" >"$B/gst-overlay.dirs.tmp" || true
