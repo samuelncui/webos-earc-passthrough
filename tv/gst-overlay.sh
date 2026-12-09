@@ -20,7 +20,11 @@ set -u
 DIRS=${GST_OVERLAY_DIRS:-/var/lib/webosbrew/gst-overlay.dirs}
 ORIG=/mnt/flash/data/gst_1_0_registry.arm.bin
 NEW=/tmp/gst-overlay-registry.arm.bin
+FAILLOG=/var/lib/webosbrew/gst-overlay-failures.log   # on flash: kept across boots
 [ -e /usr/lib/libsystrim.so.3 ] && export LD_PRELOAD=/usr/lib/libsystrim.so.3
+# one run at a time (the boot hook and an installer may overlap)
+exec 8>/tmp/gst-overlay.lock
+flock 8
 
 # LG's own plugin path: read it from a media pipeline process if one runs.
 lg_path() {
@@ -52,22 +56,24 @@ build() {
 	[ -n "$extra" ] || { echo "no plugin directories in $DIRS"; return 1; }
 	command -v gst-inspect-1.0 >/dev/null || { echo "no gst-inspect-1.0 on this TV"; return 1; }
 	mounted && { echo "registry already bind-mounted; run remove first"; return 1; }
-	cp "$ORIG" "$NEW" || return 1
+	tmp=$NEW.$$   # built under its own name, renamed once checked
+	cp "$ORIG" "$tmp" || return 1
 	echo "== scanning $extra"
-	GST_REGISTRY_1_0=$NEW GST_REGISTRY_UPDATE=yes GST_PLUGIN_PATH_1_0=$base:$extra gst-inspect-1.0 >/dev/null 2>&1
+	GST_REGISTRY_1_0=$tmp GST_REGISTRY_UPDATE=yes GST_PLUGIN_PATH_1_0=$base:$extra gst-inspect-1.0 >/dev/null 2>&1
 	feats "$ORIG" "$base" >/tmp/gst-overlay.orig
-	feats "$NEW" "$base:$extra" >/tmp/gst-overlay.new
+	feats "$tmp" "$base:$extra" >/tmp/gst-overlay.new
 	lost=$(grep -vxFf /tmp/gst-overlay.new /tmp/gst-overlay.orig)
 	added=$(grep -vxFf /tmp/gst-overlay.orig /tmp/gst-overlay.new | tr '\n' ' ')
 	echo "== features: stock=$(wc -l </tmp/gst-overlay.orig) overlay=$(wc -l </tmp/gst-overlay.new)"
 	echo "added: $added"
 	if [ "$(wc -l </tmp/gst-overlay.orig)" -le 20 ]; then
-		echo "FAIL: could not read the stock feature list"; rm -f "$NEW"; return 1
+		echo "FAIL: could not read the stock feature list"; rm -f "$tmp"; return 1
 	fi
 	if [ -n "$lost" ]; then
-		echo "FAIL: features lost compared with LG's registry:"; echo "$lost"; rm -f "$NEW"; return 1
+		echo "FAIL: features lost compared with LG's registry:"; echo "$lost"; rm -f "$tmp"; return 1
 	fi
-	[ -n "$added" ] || { echo "FAIL: no plugin was added"; rm -f "$NEW"; return 1; }
+	[ -n "$added" ] || { echo "FAIL: no plugin was added"; rm -f "$tmp"; return 1; }
+	mv "$tmp" "$NEW" || return 1
 	echo "OK: $NEW ready (nothing lost)"
 }
 
@@ -76,7 +82,17 @@ build) build ;;
 install)
 	mounted && { echo "already installed"; exit 0; }
 	[ -f "$NEW" ] || build || exit 1
-	mount --bind "$NEW" "$ORIG" && echo "installed: new playbacks use it (undo: $0 remove)"
+	if ! mount --bind "$NEW" "$ORIG"; then
+		[ -f "$NEW" ] && echo "mount failed with $NEW in place" || echo "mount failed: $NEW is gone"
+		{
+			echo "== $(date '+%F %T'), uptime $(cut -d' ' -f1 /proc/uptime)s: mount of $NEW failed"
+			ls -la --full-time /tmp/gst-overlay* 2>&1
+			grep -E 'gst_1_0_registry| /tmp ' /proc/mounts
+			ps -eo pid,ppid,args | grep -E '[g]st-overlay|[g]st-inspect|[i]nit.d'
+		} >>"$FAILLOG" 2>&1
+		exit 1
+	fi
+	echo "installed: new playbacks use it (undo: $0 remove)"
 	;;
 remove)
 	if mounted; then umount "$ORIG" && echo "registry bind-mount removed"; else echo "not installed"; fi
