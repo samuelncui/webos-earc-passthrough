@@ -10,7 +10,9 @@ resume / seek, start after a long load, change of audio track, change of the dig
 expected result of each phase of a case follows from the plugin's rules (passthrough only from
 the start of a playback, a change of track in passthrough stays in it, ...). For each phase the
 report gives the plugin's mode, what the soundbar showed and how long it took to lock, whether
-the microphone heard the expected track, and pass or fail. Needs numpy and scipy (tests/mic.py)
+the microphone heard the expected track (soon enough, without extra sound or dropouts: tests/mic.py
+run again with the phases' start times; tests/tone.py for the test-signal clips, tone-*), and pass
+or fail. Needs numpy and scipy (tests/mic.py)
 and ffprobe. Samples: see DEVELOPMENT.md (Testing on a TV); the names are in CASES below.
 """
 import argparse
@@ -38,7 +40,9 @@ SETTINGS = {
 STEPS = "wait:8,pause:5,play:7,seek:20000,wait:7"
 STEPS_BD = "wait:8,pause:5,play:7,seek:30000,wait:7"
 LOAD = "wait:8,play:12"
+RESUME = "seek:15000,play:12"  # loaded, then a seek before the playback starts: a player resuming
 MULTI = "wait:7,track:2,wait:7,track:1,wait:7,track:0,wait:5"
+MULTI_BACK = "wait:7,track:1,wait:7,track:2,wait:7,track:0,wait:5"  # the other direction of each change
 
 # id, plugin, setting, sample, operation, steps, load only first, seconds
 CASES = [
@@ -103,21 +107,90 @@ CASES = [
     ("T21", "demuxers", "P", "ctl-eac3.mp4", "播放（对照：电视自己的格式）", "", False, 15),
     ("T22", "demuxers", "P", "ctl-eac3.ts", "播放（对照：电视自己的格式）", "", False, 15),
     ("T23", "demuxers", "P", "probe-ac3.avi", "播放（对照：电视自己的格式）", "", False, 15),
+    # DTS Express (no core: always decoded), the DTS variants, Blu-ray secondary audio, DTS CD
+    ("E32", "earcpass", "P", "lbr.mkv", "播放", "", False, 15),
+    ("E33", "earcpass", "A", "lbr.mkv", "播放", "", False, 15),
+    ("E34", "earcpass", "P", "dtses.mkv", "播放", "", False, 15),
+    ("E35", "earcpass", "P", "dts9624.mkv", "播放", "", False, 15),
+    ("E36", "earcpass", "P", "hra.mkv", "播放", "", False, 15),
+    ("E37", "earcpass", "P", "av-truehd-atmos.mkv", "续播：加载后跳到 15 秒再播放", RESUME, True, 20),
+    ("E38", "earcpass", "P", "av-dtshd-ma2.mkv", "续播：加载后跳到 15 秒再播放", RESUME, True, 20),
+    ("E39", "earcpass", "P", "av-dts-core.mkv", "续播：加载后跳到 15 秒再播放", RESUME, True, 20),
+    ("E40", "earcpass", "A", "av-truehd-atmos.mkv", "续播：加载后跳到 15 秒再播放", RESUME, True, 20),
+    ("T24", "demuxers", "P", "lbr.mp4", "播放", "", False, 15),
+    ("T25", "demuxers", "P", "lbr.m2ts", "播放", "", False, 15),
+    ("T26", "demuxers", "P", "lbr-sec.m2ts", "播放（蓝光副音轨）", "", False, 15),
+    ("T27", "demuxers", "P", "lbr.ts", "播放", "", False, 15),
+    ("T28", "demuxers", "P", "eac3-sec.m2ts", "播放（蓝光副音轨，对照：电视自己的格式）", "", False, 15),
+    ("T29", "demuxers", "P", "hra.m2ts", "播放", "", False, 15),
+    ("T30", "demuxers", "P", "dtscd16.wav", "播放", "", False, 15),
+    # streams: HLS (TS and fMP4 segments) and DASH, through LG's adaptive demuxers
+    ("T31", "demuxers", "P", "hls-truehd-ts", "播放", "", False, 15),
+    ("T32", "demuxers", "P", "hls-dts-ts", "播放", "", False, 15),
+    ("T33", "demuxers", "A", "hls-truehd-ts", "播放", "", False, 15),
+    ("T34", "demuxers", "P", "hls-truehd-fmp4", "播放", "", False, 15),
+    ("T35", "demuxers", "P", "hls-dts-fmp4", "播放", "", False, 15),
+    ("T36", "demuxers", "P", "hls-lbr-ts", "播放", "", False, 15),
+    ("T37", "demuxers", "P", "dash-truehd", "播放", "", False, 15),
+    ("T38", "demuxers", "P", "dash-dts", "播放", "", False, 15),
+    ("T39", "demuxers", "P", "hls-eac3-fmp4", "播放（对照：电视自己的格式）", "", False, 15),
+    ("T40", "demuxers", "P", "dash-eac3", "播放（对照：电视自己的格式）", "", False, 15),
+    # test-signal clips (tests/tone.py): one steady tone per channel, a group per track, and a
+    # position pilot; checked by tests/tone.py instead of tests/mic.py
+    ("S01", "earcpass", "P", "tone-truehd.mkv", "播放（测试信号）", "", False, 15),
+    ("S02", "earcpass", "P", "tone-dts.mkv", "播放（测试信号）", "", False, 15),
+    ("S03", "earcpass", "P", "tone-pcm.mkv", "播放（测试信号，对照：电视自己的 PCM）", "", False, 15),
+    ("S04", "earcpass", "A", "tone-truehd.mkv", "播放（测试信号）", "", False, 15),
+    ("S05", "earcpass", "A", "tone-dts.mkv", "播放（测试信号）", "", False, 15),
+    ("S06", "earcpass", "P", "tone-truehd.mkv", "续播：加载后跳到 15 秒再播放（测试信号）", RESUME, True, 20),
+    ("S07", "earcpass", "P", "tone-dts.mkv", "续播：加载后跳到 15 秒再播放（测试信号）", RESUME, True, 20),
+    ("S08", "earcpass", "P", "tone-truehd.mkv", "暂停 / 继续 / 跳转（测试信号）", STEPS, False, 30),
+    ("S09", "earcpass", "P", "tone-dts.mkv", "暂停 / 继续 / 跳转（测试信号）", STEPS, False, 30),
+    ("S10", "earcpass", "A", "tone-truehd.mkv", "暂停 / 继续 / 跳转（测试信号）", STEPS, False, 30),
+    ("S11", "earcpass", "P", "tone-pcm.mkv", "暂停 / 继续 / 跳转（测试信号，对照：电视自己的 PCM）", STEPS, False, 30),
+    ("S12", "earcpass", "P", "tone-multi.mkv", "切换音轨（测试信号）", MULTI, False, 30),
+    ("S13", "earcpass", "P", "tone-multi.mkv", "切换音轨（测试信号，反向）", MULTI_BACK, False, 30),
+    ("S14", "earcpass", "A", "tone-multi.mkv", "切换音轨（测试信号）", MULTI, False, 30),
+    ("S15", "earcpass", "P", "tone-truehd.mkv", "播放中改数字输出（测试信号）", "wait:7,digital:auto,wait:8", False, 20),
+    ("S16", "earcpass", "P", "tone-dts.mkv", "播放中改数字输出（测试信号）", "wait:7,digital:auto,wait:8", False, 20),
 ]
+DECODED = ("DTS Express", "DTS CD")  # DTS the link cannot carry: decoded in every setting
 OURS = ("truehd", "dts")
 PHASE_NAMES = {"load": "加载中（未播放）", "start": "开始", "pause": "暂停", "resume": "继续", "seek": "跳转", "track": "换音轨",
                "digital": "改数字输出"}
 QUIET = -33.0  # dB, a track's band-passed mix: below it the source itself is (nearly) silent
 SETTLE = {"load": 0.5, "start": 3.0, "track": 3.0, "digital": 3.0, "resume": 2.0, "seek": 2.0, "pause": 0.5}
+HEARD_WITHIN = 4.0  # s: a phase that expects sound has the content heard this soon after its start
+# test-signal clips (tests/tone.py): heard this soon per phase; the first position heard after a
+# start is the time since it minus 0 to 1 s; after a seek, the target plus the time since, +-0.3 s;
+# d (position - time) changes by the pause's length at a resume and stays at a change of track or
+# setting, +-0.2 s; the old position stops within 0.5 s of a seek
+TONE_HEARD = {"start": 4.0, "resume": 2.0, "seek": 3.0, "track": 4.0, "digital": 3.0}
+TONE_LAG, TONE_POS, TONE_D, TONE_OLD = (0.0, 1.0), 0.3, 0.2, 0.5
+# synthetic test vectors, reported but not counted: dts9624.mkv loops 6 full-scale noise frames
+SYNTHETIC = ("dts9624.mkv",)
+# played only when named with --only: the synthetic vector (the soundbar plays it as clicks) and
+# the only DTS-HD HRA source at hand, a gunfight whose rhythm sounds like a fault (the owner's
+# library has no HRA; the plugin treats HRA as DTS-HD MA: core and extension substream)
+ON_REQUEST = SYNTHETIC + ("hra.mkv", "hra.m2ts")
 
 
 # ---- samples ----
+
+def media(path):
+    """what ffprobe and ffmpeg read: the file, or an HLS or DASH stream's playlist (absolute:
+    FFmpeg's DASH demuxer resolves the segments against it)"""
+    if path.is_dir():
+        m = path / "index.m3u8"
+        return str((m if m.exists() else path / "index.mpd").resolve())
+    return str(path)
+
 
 def tracks_of(path):
     """audio tracks as the player lists them: one per stream id (an M2TS TrueHD stream's AC-3
     core shares its id); each with the index of its first stream among ffprobe's audio streams"""
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
-                          "stream=id,codec_name,profile", "-of", "json", str(path)],
+                          "stream=id,codec_name,profile", "-of", "json", media(path)],
                          capture_output=True, text=True, check=True).stdout
     streams = json.loads(out)["streams"]
     tracks, seen = [], set()
@@ -126,8 +199,13 @@ def tracks_of(path):
         if sid and sid in seen:
             continue
         seen.add(sid)
-        tracks.append({"codec": s["codec_name"], "label": label(s["codec_name"], s.get("profile", "")),
-                       "stream": i})
+        lab = label(s["codec_name"], s.get("profile", ""))
+        if s["codec_name"] == "dts" and path.suffix == ".wav":
+            lab = "DTS CD"  # DTS stored as PCM: 14-bit or 44.1 kHz, which the link does not carry
+        # TrueHD counts as Atmos (ffprobe does not tell it in fMP4: hls-truehd-fmp4) except in the
+        # test-signal clips (FFmpeg's encoder writes none; the soundbar shows DOLBY AUDIO)
+        tracks.append({"codec": s["codec_name"], "label": lab, "stream": i,
+                       "atmos": "Atmos" in lab or not path.name.startswith("tone-")})
     return tracks, [label(s["codec_name"], s.get("profile", "")) for s in streams]
 
 
@@ -136,10 +214,10 @@ def label(codec, profile):
         return "TrueHD Atmos" if "Atmos" in profile else "TrueHD"
     if codec == "dts":
         return "DTS:X" if "DTS:X" in profile else "DTS-HD MA" if "MA" in profile else \
-            "DTS-HD HRA" if "HRA" in profile else "DTS core"
+            "DTS-HD HRA" if "HRA" in profile else "DTS Express" if "Express" in profile else "DTS core"
     if codec == "eac3":
         return "E-AC3 Atmos" if "Atmos" in profile else "E-AC3"
-    return {"ac3": "AC-3"}.get(codec, codec)
+    return {"ac3": "AC-3", "pcm_s16le": "PCM"}.get(codec, codec)
 
 
 def source_levels(path, out):
@@ -149,11 +227,11 @@ def source_levels(path, out):
         return json.loads(cache.read_text())
     sos = signal.butter(4, [150, 3500], "bandpass", fs=48000, output="sos")
     n = len(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
-                            "stream=index", "-of", "csv=p=0", str(path)], capture_output=True,
+                            "stream=index", "-of", "csv=p=0", media(path)], capture_output=True,
                            text=True).stdout.split())
     res = []
     for i in range(n):
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", f"0:a:{i}", "-ac", "6",
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", media(path), "-map", f"0:a:{i}", "-ac", "6",
                               "-ar", "48000", "-f", "s16le", "-"], capture_output=True).stdout
         x = np.frombuffer(raw[: len(raw) // 12 * 12], "<i2").astype(np.float64).reshape(-1, 6).sum(1)
         x = signal.sosfilt(sos, x / 32768) if x.size else x
@@ -172,7 +250,7 @@ def same_content(path, out, n):
     sos = signal.butter(4, [150, 3500], "bandpass", fs=8000, output="sos")
     mixes = []
     for i in range(n):
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", f"0:a:{i}", "-ac", "1",
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", media(path), "-map", f"0:a:{i}", "-ac", "1",
                               "-ar", "8000", "-f", "s16le", "-"], capture_output=True).stdout
         mixes.append(signal.sosfilt(sos, np.frombuffer(raw[: len(raw) // 2 * 2], "<i2").astype(np.float64)))
     same = [[i == j for j in range(n)] for i in range(n)]
@@ -192,10 +270,36 @@ def same_content(path, out, n):
     return same
 
 
+def refs_of(path, n):
+    """the sample's audio tracks as tests/mic.py takes them, made and cached as tests/tv-play.sh does"""
+    key = subprocess.run(["sh", "-c", 'find "$1" -type f -printf "%P %s %T@\\n" | sort | md5sum | cut -c1-12',
+                          "sh", str(path)], capture_output=True, text=True, check=True).stdout.strip()
+    cache = HERE.parent / "build" / "tv-play-refs"  # as tests/tv-play.sh
+    cache.mkdir(parents=True, exist_ok=True)
+    refs = []
+    for i in range(n):
+        f = cache / f"{key}.{i}.raw"
+        if not f.exists() and subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", media(path), "-map", f"0:a:{i}",
+                                              "-ac", "6", "-ar", "48000", "-f", "s16le", str(f)]).returncode:
+            f.write_bytes(b"")  # a track that does not decode: tests/mic.py skips it
+        refs.append(str(f))
+    return refs
+
+
+def kind(sample):
+    """the sample's container as a file extension; an HLS or DASH directory as its segments'"""
+    if "." in sample:
+        return sample.rsplit(".", 1)[1]
+    return "ts" if sample.endswith("-ts") else "mp4"
+
+
 def container(sample):
+    if sample.startswith("hls-"):  # a directory: index.m3u8 and its segments
+        return "HLS（fMP4 分段）" if sample.endswith("fmp4") else "HLS（TS 分段）"
+    if sample.startswith("dash-"):  # a directory: index.mpd and its segments
+        return "DASH（fMP4 分段）"
     return {"mkv": "MKV", "mp4": "MP4", "m2ts": "Blu-ray M2TS", "ts": "TS（188 字节）", "avi": "AVI",
-            "vob": "VOB（DVD）"}[
-        sample.rsplit(".", 1)[1]]
+            "vob": "VOB（DVD）", "wav": "WAV（DTS CD）"}[kind(sample)]
 
 
 # ---- running ----
@@ -225,7 +329,15 @@ def clock_offset(host):
     return best[1], best[0]
 
 
+CRASHES = "ls -l /var/spool/faultmanager/crash/ 2>/dev/null; cat /tmp/crash_component 2>/dev/null"
+# LG's crash records as last read: each case compares with the state after the one before, so a
+# record written between two cases is not missed
+crashes_seen = None
+
+
 def run_case(case, args, out):
+    """one case; a crash LG's fault manager records during it goes into the meta data (crash)"""
+    global crashes_seen
     cid, plugin, setting, sample, op, steps, load, secs = case
     _, digital, off = SETTINGS[setting]
     conf = "/media/developer/earcpass/earcpass.conf"
@@ -234,10 +346,11 @@ def run_case(case, args, out):
             "tv_tz": tv(args.tv, "date +%z").strip()}
     env = dict(os.environ, TV_HOST=args.tv, SOUNDBAR=args.soundbar, OUT="external_arc",
                OUT_DIGITAL=digital, TVPLAY_STEPS=steps, TVPLAY_PAUSED="1" if load else "",
-               MIC=args.mic, MIC_REC=str(out / f"{cid}.wav"))
+               MIC=args.mic, MIC_REC=str(out / f"{cid}.wav") if args.mic else "")
     env.pop("SOUNDBAR_VOL", None)
     if off:
         tv(args.tv, f"sed -i 's/^EARCPASS_PASSTHROUGH=1$/EARCPASS_PASSTHROUGH=0/' {conf}")
+    before = crashes_seen if crashes_seen is not None else tv(args.tv, CRASHES)
     try:
         with open(out / f"{cid}.log", "w") as log:
             subprocess.run([str(HERE / "tv-play.sh"), str(Path(args.samples) / sample), str(secs)],
@@ -245,7 +358,11 @@ def run_case(case, args, out):
     finally:
         if off:
             tv(args.tv, f"sed -i 's/^EARCPASS_PASSTHROUGH=0$/EARCPASS_PASSTHROUGH=1/' {conf}")
+    after = crashes_seen = tv(args.tv, CRASHES)
+    if after != before:
+        meta["crash"] = after.strip().splitlines()[-1] if after.strip() else "?"
     (out / f"{cid}.meta.json").write_text(json.dumps(meta))
+    return meta
 
 
 # ---- reading a case's log ----
@@ -273,7 +390,7 @@ def parse(out, cid):
     for line in text.splitlines():
         if line.startswith("--- "):
             section = "libs" if "libraries in use" in line else "plugin" if "earcpass.log" in line \
-                else "mic" if line.startswith("--- microphone") else "lg" if "LG demuxer plugins" in line \
+                else "mic" if line.startswith("--- microphone") else "lg" if line.startswith("--- LG components") \
                 else None
             if section == "mic":
                 r["mic_summary"] = line.split(": ", 1)[1]
@@ -292,7 +409,7 @@ def parse(out, cid):
                 r["errors"].append(line.split("ERROR", 1)[1].strip())
         elif m := re.match(r"eARC during playback: (.*)", line):
             r["earc_during"] = m[1].strip()
-        elif section == "lg" and (m := re.match(r"(bound|LG's) +(libgst\w+\.so)", line)):
+        elif section == "lg" and (m := re.match(r"(bound|LG's) +(libgst[\w.-]+\.so[\d.]*)", line)):
             r["lg"][m[2]] = m[1] == "bound"
         elif section == "libs" and (m := re.match(r"(\d+), (\d+): (.*)", line)):
             r["libs"].append((int(m[1]), int(m[2]), m[3].split()))
@@ -310,19 +427,48 @@ def parse(out, cid):
                     r["not_taken"] += int(mm[1])
     mic_json = out / f"{cid}.json"
     r["mic"] = json.loads(mic_json.read_text()) if mic_json.exists() else None
+    r["crash"] = meta.get("crash")
     return r
+
+
+def mic_events(out, cid, r, ph, path, n):
+    """tests/mic.py again on the case's recording, with the start of each phase as an event (in
+    the recording's time: phase times are on our clock, like the recording's start), for the extra
+    sounds, dropouts and how soon the content was heard after each; kept in its REC.json, and
+    run again only when the events differ or tests/mic.py changed. The test-signal clips (tone-*)
+    go to tests/tone.py instead, with each phase's kind and expected track."""
+    rec, js = out / f"{cid}.wav", out / f"{cid}.json"
+    if not rec.exists() or "mic_from" not in r or not ph:
+        return
+    events = [round(p["t"] - r["mic_from"], 2) for p in ph]
+    ev = ["--events", ",".join(f"{e:.2f}" for e in events)]
+    tone = path.name.startswith("tone-")
+    if tone:
+        tool = HERE / "tone.py"
+        kinds = ",".join(f"{p['kind']}:{p['track']}" if p["expect_heard"] else p["kind"] for p in ph)
+        args = [str(rec), "--sample", path.name, *ev, "--phases", kinds]
+    else:
+        tool, kinds = HERE / "mic.py", None
+        args = [str(rec), *refs_of(path, n), *ev]
+    m = r["mic"]
+    if m is None or [e["t"] for e in m.get("events", [])] != events or ("tone" in m) != tone or \
+            (tone and m["tone"]["phases"] != kinds) or js.stat().st_mtime < tool.stat().st_mtime:
+        subprocess.run([sys.executable, "-I", str(tool), *args], check=True, stdout=subprocess.DEVNULL)
+        r["mic"] = json.loads(js.read_text())
+    r["mic_summary"] = r["mic"]["summary"]
 
 
 # ---- expectations and checks ----
 
 def expected_format(mode, track, setting):
-    if mode == "bitstream":
-        return "DTS:X" if track["label"] == "DTS:X" else "DOLBY ATMOS" if track["codec"] == "truehd" \
-            else "DTS AUDIO"
+    if mode == "bitstream":  # TrueHD without Atmos shows DOLBY AUDIO (build/probe/sig/1.log)
+        return "DTS:X" if track["label"] == "DTS:X" else "DTS AUDIO" if track["codec"] == "dts" \
+            else "DOLBY ATMOS" if track["atmos"] else "DOLBY AUDIO"
     if mode == "decoding":
         return "PCM"
     if mode == "lg" and setting == "P":
-        return "DOLBY ATMOS" if "Atmos" in track["label"] else "DOLBY AUDIO"
+        return "PCM" if track["codec"].startswith("pcm") else "DOLBY ATMOS" if "Atmos" in track["label"] \
+            else "DOLBY AUDIO"
     return None
 
 
@@ -341,7 +487,7 @@ def phases_of(case, tracks, r):
 
     def start_mode(t):
         if t["codec"] in OURS:
-            return "bitstream" if sett == "P" else "decoding"
+            return "bitstream" if sett == "P" and t["label"] not in DECODED else "decoding"
         return "lg"
 
     mode = start_mode(tracks[0])
@@ -350,7 +496,8 @@ def phases_of(case, tracks, r):
     loaded = [s for s in r["status"] if s[1] == "loadedmetadata"]
     if load and loaded and app0 + loaded[0][0] < t0 - 1:
         ph.append({"kind": "load", "t": app0 + loaded[0][0], "mode": mode, "track": 0, "setting": eff})
-    ph.append({"kind": "start", "t": t0, "mode": mode, "track": 0, "setting": eff})
+    seeks = [int(arg) / 1000 for rel, what, arg in r["steps"] if what == "seek" and app0 + rel < t0 - 0.5]
+    ph.append({"kind": "start", "t": t0, "mode": mode, "track": 0, "setting": eff, "to": seeks[-1] if seeks else 0.0})
     for rel, what, arg in r["steps"]:
         t = app0 + rel
         if t < t0 - 0.5 or what == "wait" or (what == "play" and load and t <= t0 + 0.5):
@@ -360,11 +507,12 @@ def phases_of(case, tracks, r):
         elif what == "play":
             ph.append({"kind": "resume", "t": t, "mode": mode, "track": cur, "setting": eff})
         elif what == "seek":
-            ph.append({"kind": "seek", "t": t, "mode": mode, "track": cur, "setting": eff})
+            ph.append({"kind": "seek", "t": t, "mode": mode, "track": cur, "setting": eff, "to": int(arg) / 1000})
         elif what == "track":
             cur = int(arg)
             ours = tracks[cur]["codec"] in OURS
-            mode = ("bitstream" if mode == "bitstream" else "decoding") if ours else "lg"
+            keep = mode == "bitstream" and tracks[cur]["label"] not in DECODED
+            mode = ("bitstream" if keep else "decoding") if ours else "lg"
             ph.append({"kind": "track", "t": t, "mode": mode, "track": cur, "setting": eff})
         elif what == "digital":
             eff = {"passThrough": "P", "auto": "A", "pcm": "C"}[arg]
@@ -425,6 +573,18 @@ def mic_in(r, p, labels, levels, stream):
     if not m or "mic_from" not in r:
         return None
     settle = SETTLE[p["kind"]]
+    # in the recording's time: extra sound from the phase's start on, dropouts once it settled,
+    # and how soon after its start the content was heard (tests/mic.py run with the events);
+    # tests/tone.py counts dropouts only from 0.2 s after the sound began: all of them count
+    t0, t1 = p["t"] - r["mic_from"], p["end"] - r["mic_from"]
+    ev = [e for e in m.get("events", []) if abs(e["t"] - t0) < 0.01]
+    drop_from = t0 if "tone" in m else t0 + settle
+    found = {"extra": [round(x["t"] - t0, 1) for x in m.get("extra", []) if t0 <= x["t"] < t1],
+             "drops": [round(x["t"] - t0, 1) for x in m.get("dropouts", [])
+                       if x["t"] < t1 and x["t"] + x["len"] > drop_from],
+             "after": None if not ev else float("inf") if ev[0]["heard"] is None else ev[0]["heard"] - t0,
+             "tone": ev[0] if ev and "tone" in m else None,
+             "levels": [x["diff"] for x in m.get("levels", []) if not x.get("ok", True) and t0 <= x["t"] < t1]}
     ws = [w for w in m["windows"] if r["mic_from"] + w["t"] >= p["t"] + settle
           and r["mic_from"] + w["t"] + m["window"] <= p["end"]]
     quiet = 0
@@ -439,23 +599,74 @@ def mic_in(r, p, labels, levels, stream):
         quiet = len(ws) - len(loud)
         ws = loud
     if not ws:
-        return {"n": 0, "quiet": quiet}
+        return {"n": 0, "quiet": quiet, **found}
     heard = [w for w in ws if w["heard"]]
     by = {}
     for w in heard:
         by[labels[w["track"]]] = by.get(labels[w["track"]], 0) + 1
     over = (sum(w["db"] for w in heard) / len(heard) - m["noise_db"]) if heard else None
     level = 10 * np.log10(np.mean([10 ** (w["db"] / 10) for w in ws])) - m["noise_db"]
-    return {"n": len(ws), "heard": len(heard), "by": by, "over": over, "quiet": quiet, "level": level}
+    return {"n": len(ws), "heard": len(heard), "by": by, "over": over, "quiet": quiet, "level": level, **found}
 
 
-def evaluate(case, r, tracks, labels, levels, same):
+def tone_fails(ph, i, m, mic_from):
+    """the checks only the test-signal clips allow (tests/tone.py's positions), for phase i: no
+    sound before the first phase or in a pause; no jump; the first position heard after a start
+    or a seek; d after a resume, a change of track or of the setting; the old position after a
+    seek stopped and not back"""
+    p, t0, t1 = ph[i], ph[i]["t"] - mic_from, ph[i]["end"] - mic_from
+    e = next(x for x in m["events"] if abs(x["t"] - t0) < 0.01)
+    out = []
+
+    def at(xs):
+        kinds = {"group": " {} 组信号", "noise": " 噪声"}
+        return "、".join(f"{x['t'] - t0:+.1f} s" + kinds.get(x.get("kind"), "").format(x.get("group")) for x in xs)
+
+    before = [x for x in m["extra"] if x["t"] < t0] if i == 0 else []
+    if before:
+        out.append(f"开始前有声音 {len(before)} 处（{at(before)}）")
+    inside = [x for x in m["extra"] if t0 <= x["t"] < t1]
+    if inside and not p["expect_heard"]:
+        out.append(f"应当无声，有声音 {len(inside)} 处（{at(inside)}）")
+    jumps = [x for x in m["jumps"] if t0 <= x["t"] < t1]
+    if jumps:
+        out.append(f"播放位置跳变 {len(jumps)} 处（{at(jumps)}）")
+    if not p["expect_heard"] or e["heard"] is None:
+        return out
+    if e["pos"] is None:  # the pilot not measurable (decoded PCM reaches the room weaker): no position checks
+        return out
+    since, prev = e["heard"] - t0, e["prev"] or {}
+    if p["kind"] == "start" and not p["to"]:
+        lag = since - e["pos"]
+        if not TONE_LAG[0] <= lag <= TONE_LAG[1]:
+            out.append(f"开始后 {since:.2f} s 听到位置 {e['pos']:.2f} s：差 {lag:+.2f} s，应为 "
+                       f"{TONE_LAG[0]:+.0f}–{TONE_LAG[1]:+.0f} s")
+    elif p["kind"] == "start":
+        if not p["to"] <= e["pos"] <= p["to"] + since + 0.5:
+            out.append(f"开始后 {since:.2f} s 听到位置 {e['pos']:.2f} s，应在 {p['to']:.1f}–{p['to'] + since + 0.5:.1f} s")
+    elif p["kind"] == "seek":
+        want = p["to"] + since
+        if abs(e["pos"] - want) > TONE_POS:
+            out.append(f"跳转后 {since:.2f} s 听到位置 {e['pos']:.2f} s，应为 {want:.2f} ± {TONE_POS} s")
+        if prev.get("until") is not None and prev["until"] > TONE_OLD:
+            out.append(f"旧位置到跳转后 {prev['until']:.2f} s 才停")
+        if prev.get("back") is not None:
+            out.append(f"旧位置在跳转后 {prev['back']:.2f} s 又出现")
+    elif prev.get("d") is not None and p["kind"] in ("resume", "track", "digital"):
+        want = -(p["t"] - ph[i - 1]["t"]) if p["kind"] == "resume" and ph[i - 1]["kind"] == "pause" else 0.0
+        if abs(e["d"] - prev["d"] - want) > TONE_D:
+            out.append(f"位置差 d 变了 {e['d'] - prev['d']:+.2f} s，应为 {want:+.2f} ± {TONE_D} s")
+    return out
+
+
+def evaluate(case, r, tracks, labels, levels, same, mic, ph):
     cid, plugin, setting, sample, op, steps, load, secs = case
-    ph = phases_of(case, tracks, r)
     fails = []
+    if r.get("crash"):
+        fails.append(f"LG 记录了一次崩溃（{r['crash']}）")
     if not ph:
         fails.append("播放没有开始（播放器没有报告 playing）")
-    for p in ph:
+    for i, p in enumerate(ph):
         p["shown"], p["lock"], p["seen"] = soundbar_in(r, p)
         p["mic"] = mic_in(r, p, labels, levels, tracks[p["track"]]["stream"])
         p["fails"] = []
@@ -474,8 +685,19 @@ def evaluate(case, r, tracks, labels, levels, same):
                 ok = [labels[j] for j in range(len(labels)) if same[want][j]]
                 if top not in ok:
                     p["fails"].append(f"听到的是 {top} 音轨，应为 {tracks[p['track']]['label']}")
-        elif mi is None:
+        elif mi is None and mic:
             p["fails"].append("没有 mic 录音")
+        if mi and p["expect_heard"]:
+            if mi["extra"]:
+                p["fails"].append(f"额外声音 {len(mi['extra'])} 处（+{' s、+'.join(map(str, mi['extra']))} s）")
+            if mi["drops"]:
+                p["fails"].append(f"断音 {len(mi['drops'])} 处（+{' s、+'.join(map(str, mi['drops']))} s）")
+            within = TONE_HEARD[p["kind"]] if mi["tone"] else HEARD_WITHIN
+            if mi["after"] is not None and mi["after"] > within:
+                p["fails"].append(f"{within:.0f} s 内没有听到片源（" +
+                                  (f"{mi['after']:.1f} s 后才听到）" if mi["after"] < float("inf") else "之后也没有）"))
+        if mi and mi["tone"]:
+            p["fails"] += tone_fails(ph, i, r["mic"], r["mic_from"])
         fails += [f"{PHASE_NAMES[p['kind']]}：{f}" for f in p["fails"]]
     # the plugin's modes in order (a run of one mode counts once)
     want = []
@@ -486,6 +708,10 @@ def evaluate(case, r, tracks, labels, levels, same):
     for _, m, _ in r["modes"]:
         if not got or got[-1] != m:
             got.append(m)
+    # DTS the link cannot carry starts as a bitstream and goes over to decoding within a few frames
+    if setting == "P" and got[:2] == ["bitstream", "decoding"] and want[:1] == ["decoding"] \
+            and tracks[ph[0]["track"]]["label"] in DECODED if ph else False:
+        got = got[1:]
     if got != want:
         fails.append(f"插件模式 {' → '.join(got) or '未调用'}，应为 {' → '.join(want) or '未调用'}")
     if r["not_taken"]:
@@ -493,10 +719,13 @@ def evaluate(case, r, tracks, labels, levels, same):
     if r["errors"]:
         fails.append("播放器报错：" + "; ".join(r["errors"]))
     busy = max(r["libs"], key=lambda x: x[1])[2] if r["libs"] else []
-    lib = {"mp4": "libgstisomp4.so", "ts": "libgstmpegtsdemux.so", "m2ts": "libgstmpegtsdemux.so",
-           "avi": "libgstavi.so", "vob": "libgstmpegpsdemux.so"}.get(sample.rsplit(".", 1)[1])
-    if lib and not r["lg"].get(lib):
-        fails.append(f"{lib} 没有换成本项目的版本")
+    libs = [{"mp4": "libgstisomp4.so", "ts": "libgstmpegtsdemux.so", "m2ts": "libgstmpegtsdemux.so",
+             "avi": "libgstavi.so", "vob": "libgstmpegpsdemux.so", "wav": "libgstwavparse.so"}.get(kind(sample))]
+    if sample.startswith(("hls-", "dash-")):
+        libs.append("libgstadaptiveng.so")
+    for lib in libs:
+        if lib and not r["lg"].get(lib):
+            fails.append(f"{lib} 没有换成本项目的版本")
     if len(ph) == 1 and steps == "" and ph[0]["mode"] in ("bitstream", "decoding"):
         e = r.get("earc_during", "")
         v = e.split(",")
@@ -522,24 +751,35 @@ def heard_short(mi):
 def heard_text(mi, expect):
     if mi is None:
         return "无录音"
+    more = ""
+    if expect and mi["after"] is not None:
+        more = "；未听到片源" if mi["after"] == float("inf") else f"；{mi['after']:.1f} s 后听到"
+        if mi["tone"] and mi["tone"]["pos"] is not None:
+            more += f"（位置 {mi['tone']['pos']:.2f} s）"
+        more += f"；额外声音 {len(mi['extra'])}，断音 {len(mi['drops'])}"
+        more += "".join(f"；电平比之前变了 {v:+.1f} dB（只报告）" for v in mi["levels"])
     q = f"；片源静音段 {mi['quiet']} 个窗口不计" if mi.get("quiet") else ""
     if not mi["n"]:
-        return "—" + (f"（{q[1:]}）" if q else "")
+        return "—" + (f"（{q[1:]}）" if q else "") + more
     if not mi["heard"]:
-        return f"静音（0/{mi['n']}{q}）"
+        return f"静音（0/{mi['n']}{q}）" + more
     tracks = "、".join(f"{k}" for k in mi["by"])
-    return f"听到 {mi['heard']}/{mi['n']}（{tracks}，{mi['over']:+.0f} dB{q}）"
+    return f"听到 {mi['heard']}/{mi['n']}（{tracks}，{mi['over']:+.0f} dB{q}）" + more
 
 
 def report(plugin, results, env, path):
     rows = [x for x in results if x["case"][1] == plugin]
-    ok = sum(1 for x in rows if not x["fails"])
+    counted = [x for x in rows if x["case"][3] not in SYNTHETIC]
+    synthetic = [x for x in rows if x["case"][3] in SYNTHETIC]
+    ok = sum(1 for x in counted if not x["fails"])
     L = []
     title = {"earcpass": "earcpass（TrueHD / DTS 直通与解码）",
-             "demuxers": "LG 读取器副本（MP4、TS、Blu-ray M2TS、AVI、VOB 里的 TrueHD / DTS）"}[plugin]
+             "demuxers": "LG 读取器副本（MP4、TS、Blu-ray M2TS、AVI、VOB 里的 TrueHD / DTS），"
+                         "以及 HLS、DASH 流和 DTS CD"}[plugin]
     L.append(f"# 测试报告：{title}\n")
-    L.append(f"- 时间：{env['date']}；结果：**{ok}/{len(rows)} 通过**")
-    L.append(f"- 电视：{env['tv']}；回音壁：LG S80TR（eARC），音量 {env['volume']}；mic：{env['mic']}，放在音箱前")
+    L.append(f"- 时间：{env['date']}；结果：**{ok}/{len(counted)} 通过**" +
+             (f"（另有合成测试信号 {len(synthetic)} 项不计入，见“合成测试信号”）" if synthetic else ""))
+    L.append(f"- 电视：{env['tv']}；回音壁：LG S80TR（eARC），音量 {env['volume']}；mic：{env['mic']}{'' if env['mic'] == '无' else '，放在音箱前'}")
     L.append(f"- 插件：{env['plugins']}")
     L.append("- 方法：tests/suite.py 逐项用 tests/tv-play.sh 在测试播放器（应用窗口里的 HTML5 video，和 Jellyfin 网页客户端"
              "同样的播放方式）里播放，屏幕关闭；回音壁显示由它的网络协议读取（tests/soundbar.py），插件模式取自 "
@@ -548,7 +788,18 @@ def report(plugin, results, env, path):
              "或 ≥ 0.12 且相邻窗口在同一音轨里的位置前后衔接，记为听到（实测静音时相关不超过 0.09，位置随机跳）。括号里是匹配到的音轨和高出底噪的分贝数。每个阶段开头留出回音壁锁定的时间"
              "（开始、换音轨、改设置 3 秒，继续、跳转 2 秒）；片源本身安静（该音轨在 150 Hz–3.5 kHz 的电平"
              "低于 −33 dB，按播放器报告的播放位置算）而又没听到的窗口不计。")
-    L.append("- 判定：每个阶段的回音壁显示、是否听到（暂停和加载中应无声）、插件模式序列、未打包帧数为 0、播放器无报错，"
+    L.append("- 声音对不对：mic.py 按互相关找到的片源位置把录音和片源对齐，逐 10 ms 比较电平（片源电平按 ±1.5 秒内的中位差"
+             "拟合到录音，允许房间混响和 ±30 ms 误差）：2–14 kHz 四个频段都比片源高出很多（阈值见 tests/mic.py）的是额外声音"
+             "（咔嗒声、噪声）；片源明显有声而录音在底噪、持续 0.3 秒以上的是断音。应有声的阶段里，额外声音从阶段开始算、"
+             f"断音在锁定时间之后算，有就不通过；阶段开始后 {HEARD_WITHIN:.0f} 秒内应听到片源（第一个听到的窗口的起点）。"
+             "时间写成距阶段开始的秒数。")
+    L.append("- 测试信号（tone-*，tests/tone.py）：每个声道一个稳定正弦，每条音轨一组频率，中置声道另有一个扫频导频，"
+             "它的频率就是播放位置。tone.py 逐 10 ms 判断听到哪一组、位置多少，代替互相关：别的组或宽带噪声"
+             "（2–14 kHz 四个频段都比录音第一秒高 35 dB）是额外声音，声音开始 0.2 s 后同一位置上的载波掉 12 dB 是断音；"
+             f"另查开始和跳转后听到的位置、继续 / 换音轨 / 改设置前后位置差的变化（±{TONE_D} s）、跳转后旧位置 "
+             f"{TONE_OLD} s 内停止、暂停中无声和无故跳变；应听到的时限：开始与换音轨 4 s，改设置与跳转 3 s，继续 2 s。"
+             "同一组前后的电平变化只报告。")
+    L.append("- 判定：每个阶段的回音壁显示、是否听到（暂停和加载中应无声）、声音对不对、插件模式序列、未打包帧数为 0、播放器无报错，"
              "单阶段用例另查 eARC 输出类型；预期由插件规则推出（直通只在播放开始时进入；直通中换 TrueHD/DTS "
              "音轨保持直通；播放中途进来的、或设置改回直通，都解码到下次播放）。\n")
     L.append("电视设置：声音输出均为“仅 eARC 回音壁”，eARC 开；“直通 / 自动 / PCM”是数字声音输出。"
@@ -564,7 +815,8 @@ def report(plugin, results, env, path):
     for x in rows:
         cid, _, setting, sample, op, steps, load, secs = x["case"]
         ph, r = x["phases"], x["r"]
-        codecs = " / ".join(t["label"] for t in x["tracks"]) if "track" in op or cid in ("E21", "E22") \
+        codecs = " / ".join(t["label"] for t in x["tracks"]) \
+            if "track" in op or cid in ("E21", "E22", "S12", "S13", "S14") \
             else x["tracks"][0]["label"]
         modes = []
         for _, m, why in r["modes"]:
@@ -575,17 +827,23 @@ def report(plugin, results, env, path):
         sb = " → ".join((p["shown"] or "—") if p["kind"] not in ("pause", "load") else
                         f"（{PHASE_NAMES[p['kind']][:2]}）" for p in ph) or "—"
         heard = " / ".join(heard_short(p["mic"]) for p in ph) or "—"
-        res = "✅" if not x["fails"] else "❌"
+        res = ("✅" if not x["fails"] else "❌") + ("（合成，不计）" if sample in SYNTHETIC else "")
         L.append(f"| {cid} | {SETTINGS[setting][0]} | {container(sample)} | {codecs} | {op} | {mode_txt} | "
                  f"{sb} | {r.get('earc_during', '—')} | {heard} | {res} |")
     L.append("\n“回音壁显示”“能否听到”按阶段列出，用 → 或 / 分隔，阶段见下面的明细。\n")
-    fails = [x for x in rows if x["fails"]]
+    fails = [x for x in counted if x["fails"]]
     L.append("## 未通过\n")
     if not fails:
         L.append("无。\n")
     for x in fails:
         L.append(f"- **{x['case'][0]}**：" + "；".join(x["fails"]))
     if fails:
+        L.append("")
+    if synthetic:
+        L.append("## 合成测试信号（不计入通过数）\n")
+        L.append("合成的测试向量（如 `dts9624.mkv`：6 个满幅噪声帧循环）不是节目内容：mic 比较不出它对不对，结果只列出。\n")
+        for x in synthetic:
+            L.append(f"- **{x['case'][0]}**（`{x['case'][3]}`）：" + ("；".join(x["fails"]) or "通过"))
         L.append("")
     pairs = {}
     for x in rows:
@@ -641,7 +899,7 @@ def main():
     ap.add_argument("--tv", required=True)
     ap.add_argument("--soundbar", required=True)
     ap.add_argument("--mic", default="plughw:0,0")
-    ap.add_argument("--volume", type=int, default=3)
+    ap.add_argument("--volume", type=int, default=5)
     ap.add_argument("--samples", default=str(HERE.parent / "build" / "samples"))
     ap.add_argument("--out", default=str(HERE.parent / "build" / "suite"))
     ap.add_argument("--only", default="")
@@ -650,17 +908,27 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     only = set(filter(None, args.only.split(",")))
-    cases = [c for c in CASES if not only or c[0] in only]
+    cases = [c for c in CASES if c[0] in only or not only and c[3] not in ON_REQUEST]
     if not args.report_only:
         subprocess.run([sys.executable, "-I", str(HERE / "soundbar.py"), args.soundbar, "--volume",
                         str(args.volume)], check=True, stdout=subprocess.DEVNULL)
         for c in cases:
             print(f"{time.strftime('%H:%M:%S')} {c[0]} {c[3]} {c[4]}", flush=True)
-            run_case(c, args, out)
+            if run_case(c, args, out).get("crash"):
+                # after a crash LG's media service may play nothing until a reboot (FINDINGS.md):
+                # later cases would not show the plugin's behaviour
+                print(f"{c[0]}: LG recorded a crash; stopping. Check that the TV still plays "
+                      "(restart it if not) and run the remaining cases with --only.", flush=True)
+                break
+        else:
+            time.sleep(5)  # a record of the last case can take a few seconds to be written
+            if tv(args.tv, CRASHES) != crashes_seen:
+                print("LG recorded a crash after the last case: check /var/spool/faultmanager/crash/",
+                      flush=True)
         info = tv(args.tv, "sha256sum /media/developer/earcpass/plugins/*.so; f=/tmp/si.$$; "
                   "luna-send -i luna://com.webos.service.tv.systemproperty/getSystemInfo "
                   "'{\"keys\":[\"modelName\",\"firmwareVersion\",\"sdkVersion\"]}' >$f 2>&1 & p=$!; "
-                  "sleep 1.5; kill $p; head -c 300 $f; rm -f $f")
+                  "sleep 1.5; kill $p; sleep 0.2; kill -9 $p 2>/dev/null; head -c 300 $f; rm -f $f")
         (out / "env.json").write_text(json.dumps({"date": time.strftime("%Y-%m-%d %H:%M"), "info": info,
                                                   "volume": args.volume, "mic": args.mic}))
     envj = json.loads((out / "env.json").read_text())
@@ -669,7 +937,7 @@ def main():
     fw = re.search(r'"firmwareVersion":"([^"]*)"', envj["info"])
     sdk = re.search(r'"sdkVersion":"([^"]*)"', envj["info"])
     env = {"date": envj["date"], "volume": envj["volume"],
-           "mic": "DJI Wireless Mic Rx（USB）" if "plughw:0" in envj["mic"] else envj["mic"],
+           "mic": "DJI Wireless Mic Rx（USB）" if "plughw:0" in envj["mic"] else envj["mic"] or "无",
            "tv": f"LG {model[1] if model else '?'}，固件 {fw[1] if fw else '?'}，webOS SDK {sdk[1] if sdk else '?'}",
            "plugins": "；".join(f"{n} sha256 {h[:12]}…" for h, n in shas)}
     results = []
@@ -680,7 +948,9 @@ def main():
         levels = source_levels(Path(args.samples) / c[3], out)
         same = same_content(Path(args.samples) / c[3], out, len(labels))
         r = parse(out, c[0])
-        ph, fails, busy = evaluate(c, r, tracks, labels, levels, same)
+        ph = phases_of(c, tracks, r)
+        mic_events(out, c[0], r, ph, Path(args.samples) / c[3], len(labels))
+        ph, fails, busy = evaluate(c, r, tracks, labels, levels, same, bool(envj["mic"]), ph)
         twins = sorted({" 与 ".join(sorted({labels[j] for j in range(len(labels)) if same[i][j]}))
                         for i in range(len(labels)) if len({labels[j] for j in range(len(labels)) if same[i][j]}) > 1})
         results.append({"case": c, "r": r, "phases": ph, "fails": fails, "busy": busy, "tracks": tracks,

@@ -7,7 +7,8 @@ reports are the real ones.
   python3 /tmp/tv-app.py PLAYER_DIR FILE SECONDS
 
 Installs the player from PLAYER_DIR when the installed copy differs, serves FILE over HTTP on
-localhost (with byte ranges, as a media server does), launches the player on it, then waits
+localhost (with byte ranges, as a media server does; a directory is an HLS or DASH stream, played
+from its index.m3u8 or index.mpd), launches the player on it, then waits
 SECONDS or follows TVPLAY_STEPS="wait:10,pause:3,play:5,seek:20000,track:1,wait:8" (pause/play
 then wait the given seconds; seek to milliseconds, or switch the audio track, then wait 1 s;
 digital:auto|pcm|passThrough sets the digital sound output, which takes 1 s).
@@ -31,9 +32,14 @@ info = json.load(open(os.path.join(player_dir, "appinfo.json")))
 app = info["id"]
 installed = "/media/developer/apps/usr/palm/applications/" + app
 port = 8765
-ext = os.path.splitext(path)[1].lstrip(".").lower()
-TYPES = {"mkv": "video/x-matroska", "mp4": "video/mp4", "mov": "video/quicktime", "ts": "video/mp2t",
-         "m2ts": "video/mp2t", "avi": "video/x-msvideo", "vob": "video/mpeg", "mpg": "video/mpeg"}
+hls = os.path.isdir(path)  # an adaptive stream: HLS or DASH
+ext = ("mpd" if os.path.exists(os.path.join(path, "index.mpd")) else "m3u8") if hls else \
+    os.path.splitext(path)[1].lstrip(".").lower()
+TYPES = {"mkv": "video/x-matroska", "mp4": "video/mp4", "mov": "video/quicktime", "m4a": "audio/mp4",
+         "ts": "video/mp2t", "m2ts": "video/mp2t", "avi": "video/x-msvideo", "vob": "video/mpeg",
+         "mpg": "video/mpeg", "m3u8": "application/vnd.apple.mpegurl", "m4s": "video/iso.segment",
+         "mpd": "application/dash+xml", "asf": "video/x-ms-asf", "wav": "audio/wav", "dts": "audio/vnd.dts",
+         "thd": "audio/vnd.dolby.mlp", "mp3": "audio/mpeg", "flac": "audio/flac", "ac3": "audio/ac3"}
 
 
 def call(url, body, wait=1.2):
@@ -107,7 +113,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        size = os.path.getsize(path)
+        name = os.path.basename(self.path.split("?")[0])
+        file = os.path.join(path, name) if hls else path
+        if not os.path.isfile(file):
+            self.send_error(404)
+            return
+        size = os.path.getsize(file)
         start, end = 0, size - 1
         rng = self.headers.get("Range", "")
         if rng.startswith("bytes="):
@@ -117,11 +128,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         else:
             self.send_response(200)
-        self.send_header("Content-Type", TYPES.get(ext, "application/octet-stream"))
+        kind = os.path.splitext(file)[1].lstrip(".").lower() if hls else ext
+        self.send_header("Content-Type", TYPES.get(kind, "application/octet-stream"))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
-        with open(path, "rb") as f:
+        with open(file, "rb") as f:
             f.seek(start)
             left = end - start + 1
             try:
@@ -159,7 +171,7 @@ install()
 base = f"http://127.0.0.1:{port}"
 paused = os.environ.get("TVPLAY_PAUSED") == "1"  # load only; TVPLAY_STEPS starts the playback
 print("launch:", call("luna://com.webos.applicationManager/launch",
-                      {"id": app, "params": {"url": f"{base}/media.{ext}", "report": base + "/status",
+                      {"id": app, "params": {"url": f"{base}/{'index' if hls else 'media'}.{ext}", "report": base + "/status",
                                              "paused": paused}})[:120],
       flush=True)
 for _ in range(100):
