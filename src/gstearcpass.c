@@ -18,19 +18,20 @@
  * description of it (es=true, codec-str=mat, ...; xbmc/xbmc#30556): the sink feeds it to its
  * renderer's bypass input, which in the DSP runs through a sample rate converter and lip sync to
  * the bypass module and from there to eARC when eARC is in its TrueHD mode. So
- *   - the element reports the stream as "truehd" to the audio service under the pipeline's id
- *     (as webos-lghd reports "pcm"): LG's pipeline itself reports "true-hd", which the service
- *     takes for PCM, when the playback starts and resumes;
+ *   - the element tells LG's pipeline the stream's mime type is "audio/x-truehd" (a media-info
+ *     message), so the pipeline reports the codec to the audio service as "truehd" rather than
+ *     as "true-hd" or "unknown", which the service takes for PCM;
  *   - the element sets the converter on the bypass path to pass 192 kHz, 8 channels, 16 bit
  *     through, as soon as the sink creates it and again whenever eARC has switched to TrueHD mode
  *     (the switch reroutes the output and resets it);
  *   - while eARC is not in TrueHD mode, the sink gets silence instead of bursts, which would play
  *     as noise.
- * The streaming thread checks eARC as the data goes out and asks a reporter thread for a report
- * when needed: LG offers no event for the eARC mode.
+ * The sink's thread checks eARC as the data reaches the sink: LG offers no event for the eARC
+ * mode.
  *
- * LG's demuxers drop TrueHD and DTS tracks outside MKV; patched copies of them, built from LG's
- * webOS 26 source (scripts/build-demuxers.sh), hand them over.
+ * LG builds its GStreamer without DTS, and its demuxers drop TrueHD and DTS tracks outside MKV;
+ * copies of the components concerned, built from LG's webOS 26 source with DTS on
+ * (scripts/build-lg-plugins.sh), hand them over.
  *
  * Log: /tmp/earcpass.log
  */
@@ -40,13 +41,13 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sound/asound.h>
-#include <spawn.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -66,16 +67,17 @@
 #define EARC_OUTPUT_TYPE "Sndout EARC Outputtype"
 #define EARC_ON_OFF "Sndout EARC OnOff"
 #define SETTINGS_PATH "/media/developer/earcpass/earcpass.conf"
-#define QUALITY_URL "luna://com.webos.service.audiooutput/quality/setQualityAttribute"
 
 /* the bitstream link: IEC 61937 in 8 x 16-bit channels at 192 kHz (HBR) */
 #define LINK_RATE 192000
 #define LINK_CHANNELS 8
 #define LINK_BPF (LINK_CHANNELS * 2)
 #define LINK_BYTE_RATE ((guint64)LINK_RATE * LINK_BPF)
+#define RECAPS_AFTER LINK_BYTE_RATE     /* 1 s of link at the sink without a bypass path */
+#define RECAPS_MAX 2
 #define DTSHD_RATE 768000
-
-extern char **environ;
+#define DTS_SUBSTREAM 0x64582025        /* DTS-HD substream sync word */
+#define UNPACKED_MAX 4          /* DTS streams the link carries begin with at most a stray frame */
 
 /* ------------------------------------------------------------------------------------------ */
 /* log, settings, TV state                                                                    */
@@ -216,36 +218,35 @@ setting (const char *key)
   return value;
 }
 
+/* in a luna-send process: die with the thread that started it, which waits for it or reads it for
+ * as long as it runs, so only a crash of the pipeline process ends the thread first (and would
+ * otherwise leave the process running); GLib closes the descriptors it would inherit */
+static void
+die_with_parent (gpointer unused)
+{
+  prctl (PR_SET_PDEATHSIG, SIGKILL);
+}
+
 /* luna-send -i URL PAYLOAD; logs and returns the first reply line (free with g_free; NULL if
  * none). -n 1 does not get through without a terminal, so the call is killed once it has
  * answered (or after 3 s). */
 static gchar *
 luna_call (const char *url, const char *payload)
 {
-  int p[2];
-  if (pipe2 (p, O_CLOEXEC) < 0)
-    return NULL;
-  posix_spawn_file_actions_t fa;
-  posix_spawn_file_actions_init (&fa);
-  posix_spawn_file_actions_addopen (&fa, 0, "/dev/null", O_RDONLY, 0);
-  posix_spawn_file_actions_adddup2 (&fa, p[1], 1);
-  posix_spawn_file_actions_adddup2 (&fa, p[1], 2);
   char *argv[] = { (char *) "luna-send", (char *) "-i", (char *) url, (char *) payload, NULL };
-  pid_t pid;
-  int r = posix_spawnp (&pid, "luna-send", &fa, NULL, argv, environ);
-  posix_spawn_file_actions_destroy (&fa);
-  close (p[1]);
-  if (r != 0) {
-    elog ("luna-send: %s", strerror (r));
-    close (p[0]);
+  GPid pid;
+  int out = -1;
+  if (!g_spawn_async_with_pipes (NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL
+          | G_SPAWN_DO_NOT_REAP_CHILD, die_with_parent, NULL, &pid, NULL, &out, NULL, NULL)) {
+    elog ("luna-send: cannot start");
     return NULL;
   }
   char buf[8192] = "";
   size_t len = 0;
   gint64 until = g_get_monotonic_time () + 3 * G_USEC_PER_SEC;
-  fcntl (p[0], F_SETFL, O_NONBLOCK);
+  fcntl (out, F_SETFL, O_NONBLOCK);
   while (len < sizeof buf - 1 && !memchr (buf, '\n', len) && g_get_monotonic_time () < until) {
-    ssize_t n = read (p[0], buf + len, sizeof buf - 1 - len);
+    ssize_t n = read (out, buf + len, sizeof buf - 1 - len);
     if (n > 0)
       len += n;
     else if (n == 0)
@@ -256,7 +257,8 @@ luna_call (const char *url, const char *payload)
   }
   kill (pid, SIGKILL);          /* not SIGTERM: the child may inherit it blocked */
   waitpid (pid, NULL, 0);
-  close (p[0]);
+  g_spawn_close_pid (pid);
+  close (out);
   char *nl = strchr (buf, '\n');
   if (nl)
     *nl = 0;
@@ -340,13 +342,12 @@ typedef struct
   gboolean enabled;             /* passthrough not turned off in the settings file */
   gboolean bitstream;           /* the current mode */
   gint want;                    /* the mode the sound settings ask for: 1 bitstream, 0 decoding */
-  gboolean fallback;            /* eARC never took the bitstream: decode for the rest of the playback */
+  gboolean fallback;            /* decode for the rest of the playback: eARC never took the
+                                 * bitstream, or the link cannot carry the DTS */
   gboolean later;               /* passthrough became possible during the playback: logged */
   gboolean receiver_ok;         /* the receiver can take this stream as a bitstream */
   gboolean swap_clfe;
   gint direct;                  /* one frame per input buffer so far: -1 none seen yet */
-  guint skip;                   /* bytes to drop at the start of each input buffer */
-  gint rate;                    /* the input's sample rate */
   guint64 frames_in, frames_bad, bursts;
   long earc[5];                 /* last eARC output type logged */
 
@@ -359,14 +360,13 @@ typedef struct
   GstClockTime base;            /* stream time of the first packed frame since start or flush */
   guint64 link_bytes;           /* link bytes sent since base */
   guint64 packets;              /* frames handed to the packer */
-  gboolean silent;              /* the last link buffer went out as silence */
+  guint unpacked;               /* DTS frames refused by the packer before the first one taken */
+  gboolean silent;              /* the last eARC check found it out of TrueHD mode */
   gboolean reached;             /* eARC has been in TrueHD mode since bitstream mode began */
+  gboolean caps_due;            /* the link's caps go out with its first buffer */
   guint64 mode_bytes;           /* link bytes sent since bitstream mode began */
-  guint32 converter;            /* the sample rate converter on the bypass path, 0 = not known */
   guint32 before[MAX_CONVERTERS];       /* the converters before the bitstream caps */
   guint n_before;
-  gint first_converter;         /* set by the sink thread at the first bitstream buffer */
-  gint64 converter_until;       /* until then, look for the bypass path's converter again */
 
   /* decoding */
   AVCodecContext *dctx, *dpctx;
@@ -386,18 +386,22 @@ typedef struct
   gulong sink_probe;
   gboolean sink_multi_ch;       /* the sink's pcm-multi-ch before us, restored when we leave */
   gint toggle;                  /* sink thread: pcm-multi-ch for the next buffer, 1 off, 2 on again */
+  gboolean sink_es;             /* sink thread: the sink's caps are the bitstream's */
+  guint32 sink_conv;            /* sink thread: the bypass converter set since eARC's last switch */
+  gint sink_state;              /* sink thread: what the gate did with the last buffer */
+  guint64 sink_wait;            /* sink thread: link bytes silenced waiting for the bypass path */
+  guint sink_recaps;            /* sink thread: caps asked for again since the last burst */
+  gint recaps;                  /* sink thread sets, element thread takes: send the caps again */
+  gint hold;                    /* element thread sets, sink thread clears: new input's caps
+                                 * on their way */
   GstBin *top;
   gulong deep_added;
-  gchar main_id[64];            /* LG's pipeline: id (from argv) and audio resource */
-  gchar main_resource[16];
+  gchar *stream_id;             /* the input's, from its stream-start */
 
-  /* the reporter thread: reports the pipeline's codec when the streaming thread finds eARC in
-   * the wrong mode; the settings thread: follows the sound settings */
-  GThread *reporter, *watcher;
+  /* the settings thread: follows the sound settings */
+  GThread *watcher;
   GMutex lock;
-  GCond cond;
-  gboolean running, report_due, ok_seen;
-  gint reports;                 /* reports since the mode was set */
+  gboolean running;
   GPid watcher_pid;
 } GstEarcPass;
 
@@ -411,7 +415,7 @@ G_DEFINE_TYPE (GstEarcPass, gst_earc_pass, GST_TYPE_ELEMENT);
 
 static GstStaticPadTemplate sink_template = GST_STATIC_PAD_TEMPLATE ("sink", GST_PAD_SINK,
     GST_PAD_ALWAYS, GST_STATIC_CAPS ("audio/x-true-hd; audio/x-gst-fourcc-mlpa; audio/x-dts; "
-        "audio/x-dtsh; audio/x-dtsl; audio/x-private1-dts; "
+        "audio/x-dtsh; audio/x-dtsl; audio/x-dtse; "
         "audio/x-unknown, codec-id=(string){ A_TRUEHD, A_DTS }"));
 
 static GstStaticPadTemplate src_template = GST_STATIC_PAD_TEMPLATE ("src", GST_PAD_SRC,
@@ -462,6 +466,7 @@ packer_free (GstEarcPass * self)
   self->base = GST_CLOCK_TIME_NONE;
   self->link_bytes = 0;
   self->packets = 0;
+  self->unpacked = 0;
 }
 
 static gboolean
@@ -505,6 +510,16 @@ fail:
   return FALSE;
 }
 
+/* the size of a DTS frame's core when it has an extension substream, else 0 */
+static gsize
+dts_core_size (const guint8 * d, gsize size)
+{
+  if (size < 8 || GST_READ_UINT32_BE (d) != 0x7ffe8001)
+    return 0;
+  gsize core = ((((gsize) d[5] & 3) << 12) | (d[6] << 4) | (d[7] >> 4)) + 1;
+  return core + 4 <= size && GST_READ_UINT32_BE (d + core) == DTS_SUBSTREAM ? core : 0;
+}
+
 /* pack one complete frame; the first frame the muxer accepts since a (re)start sets the base
  * timestamp (TrueHD needs a major sync first, DTS-HD may begin with a stray extension frame) */
 static void
@@ -515,6 +530,8 @@ pack_frame (GstEarcPass * self, const guint8 * data, gsize size, GstClockTime pt
   self->pkt->stream_index = 0;
   self->pkt->pts = self->pkt->dts = (int64_t) self->packets++;
   int r = av_write_frame (self->mux, self->pkt);
+  if (r < 0 && !GST_CLOCK_TIME_IS_VALID (self->base) && self->codec == AV_CODEC_ID_DTS)
+    self->unpacked++;
   if (r < 0) {
     /* frames before the first one taken (TrueHD needs a major sync) are expected after a start
      * or seek; others are logged, up to 20 per playback */
@@ -547,10 +564,7 @@ whole_frame (enum AVCodecID codec, const guint8 * d, gsize size)
     return FALSE;
   if (codec == AV_CODEC_ID_TRUEHD)      /* access unit length, in 16-bit words */
     return (gsize) ((((d[0] & 0x0f) << 8) | d[1]) * 2) == size;
-  if (GST_READ_UINT32_BE (d) != 0x7ffe8001)
-    return FALSE;
-  gsize core = ((((gsize) d[5] & 3) << 12) | (d[6] << 4) | (d[7] >> 4)) + 1;
-  return core + 4 <= size && GST_READ_UINT32_BE (d + core) == 0x64582025;
+  return dts_core_size (d, size) != 0;
 }
 
 typedef void (*FrameFunc) (GstEarcPass * self, const guint8 * data, gsize size, GstClockTime pts);
@@ -592,29 +606,95 @@ split (GstEarcPass * self, AVCodecParserContext * parser, AVCodecContext * pctx,
 /* LG's sink, the DSP's converters, the codec report, the sound settings                      */
 /* ------------------------------------------------------------------------------------------ */
 
+/* Bitstream, in the sink's thread: a buffer goes through only while eARC is in TrueHD mode and
+ * the bypass path's converter is set for it, else as silence (bursts outside that mode, or
+ * through a converter not set, play as noise). Each switch of the eARC mode reroutes the output
+ * and resets the converter, so it is set again after each return to TrueHD mode, once the module
+ * graph shows the bypass path. Judged as each buffer reaches the sink: about a second of queue
+ * lies between the element and the sink, so a judgement in the element's own thread came too
+ * early for the buffers playing at that moment. After a change of input the queued link of the
+ * old one is silenced too, until the new input's caps reach the sink: once eARC was back in
+ * TrueHD mode after LG's own report, the receiver played a quarter second of the old track. */
+static guint32 bypass_converter (void);
+
+static void
+gate (GstEarcPass * self, GstPadProbeInfo * info)
+{
+  static const char *why[] = { "bursts", "silence while eARC is out of TrueHD mode",
+    "silence until the bypass path shows", "silence until the new input's caps"
+  };
+  gboolean earc = earc_truehd (), hold = g_atomic_int_get (&self->hold);
+  if (!earc)
+    self->sink_conv = 0;
+  else if (!self->sink_conv && (self->sink_conv = bypass_converter ()))
+    configure_converter (self->sink_conv);
+  gint state = hold ? 3 : !earc ? 1 : !self->sink_conv ? 2 : 0;
+  if (state != self->sink_state)
+    elog ("at the sink: %s", why[state]);
+  self->sink_state = state;
+  /* no bypass path although eARC is in TrueHD mode: the sink did not set up its bypass input
+   * (seen once in about fifty starts); after a second of link let the element send the caps
+   * again, which makes the sink set up its inputs anew, at most RECAPS_MAX times in a row */
+  if (state == 0)
+    self->sink_recaps = 0;
+  if (state != 2) {
+    self->sink_wait = 0;
+  } else {
+    guint64 before = self->sink_wait;
+    self->sink_wait += gst_buffer_get_size (GST_PAD_PROBE_INFO_BUFFER (info));
+    if (before < RECAPS_AFTER && self->sink_wait >= RECAPS_AFTER
+        && self->sink_recaps < RECAPS_MAX) {
+      self->sink_recaps++;
+      g_atomic_int_set (&self->recaps, 1);
+      elog ("at the sink: no bypass path after a second of link: caps again (%u)",
+          self->sink_recaps);
+    }
+  }
+  if (state) {
+    GstBuffer *b = gst_buffer_make_writable (GST_PAD_PROBE_INFO_BUFFER (info));
+    gst_buffer_memset (b, 0, 0, gst_buffer_get_size (b));
+    GST_PAD_PROBE_INFO_DATA (info) = b;
+  }
+}
+
 /* What reaches LG's sink. With the first buffer after its caps the sink announces its inputs to
  * the renderer: with pcm-multi-ch off it also announces the bypass input (es, codec "mat", data
  * rate...), which the bitstream needs; with it on, only the PCM input. So after bitstream caps
  * (es=true) pcm-multi-ch is off for the first buffer and on again after it (Kodi's sequence);
  * it is followed here, in the sink's thread, because buffers sent before the caps may still be
- * queued in front of the sink. */
+ * queued in front of the sink. The sink may set its inputs up again after a flush, with the first
+ * buffer it then renders: a seek while it holds its first buffer, paused (a player resuming at
+ * its last position seeks before it plays), turned pcm-multi-ch on again before the sink had
+ * announced the bypass input, and the bitstream played as PCM noise. So the sequence starts over
+ * after each flush. */
 static GstPadProbeReturn
 sink_probe (GstPad * pad, GstPadProbeInfo * info, gpointer data)
 {
   GstEarcPass *self = data;     /* held by the probe until it is removed */
   GstElement *sink = GST_PAD_PARENT (pad);
-  if (info->type & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+  if (info->type & (GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_EVENT_FLUSH)) {
     GstEvent *ev = GST_PAD_PROBE_INFO_EVENT (info);
     if (GST_EVENT_TYPE (ev) == GST_EVENT_CAPS) {
       GstCaps *caps;
       gboolean es = FALSE;
       gst_event_parse_caps (ev, &caps);
       gst_structure_get_boolean (gst_caps_get_structure (caps, 0), "es", &es);
+      self->sink_es = es;
       self->toggle = es ? 1 : 0;
       if (!es)
         g_object_set (sink, "pcm-multi-ch", TRUE, NULL);
+      self->sink_conv = 0;
+      self->sink_state = 0;
+      self->sink_wait = 0;
+      g_atomic_int_set (&self->hold, 0);
+    } else if (GST_EVENT_TYPE (ev) == GST_EVENT_FLUSH_STOP && self->sink_es) {
+      self->toggle = 1;
+      self->sink_conv = 0;
+      self->sink_wait = 0;
     }
-  } else if (self->toggle == 1) {
+    return GST_PAD_PROBE_OK;
+  }
+  if (self->toggle == 1) {
     g_object_set (sink, "pcm-multi-ch", FALSE, NULL);
     self->toggle = 2;
     /* The sink has created its renderer's inputs and their converters with these caps: set the
@@ -631,14 +711,16 @@ sink_probe (GstPad * pad, GstPadProbeInfo * info, gpointer data)
       if (!old)
         newest = MAX (newest, now[i]);
     }
-    if (newest) {
+    if (newest)
       configure_converter (newest);
-      g_atomic_int_set (&self->first_converter, (gint) newest);
-    }
+    else
+      elog ("no converter created since the caps (%u before, %u now)", self->n_before, n);
   } else if (self->toggle == 2) {
     g_object_set (sink, "pcm-multi-ch", TRUE, NULL);
     self->toggle = 0;
   }
+  if (self->sink_es)
+    gate (self, info);
   return GST_PAD_PROBE_OK;
 }
 
@@ -658,7 +740,8 @@ sink_found (GstEarcPass * self, GstElement * e)
   self->sink_pad = gst_element_get_static_pad (e, "sink");
   if (self->sink_pad)
     self->sink_probe = gst_pad_add_probe (self->sink_pad, GST_PAD_PROBE_TYPE_BUFFER |
-        GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, sink_probe, gst_object_ref (self),
+        GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_EVENT_FLUSH, sink_probe,
+        gst_object_ref (self),
         gst_object_unref);
   elog ("LG sink %s: pcm-multi-ch set", GST_ELEMENT_NAME (e));
 }
@@ -706,6 +789,14 @@ sink_unhook (GstEarcPass * self)
     self->sink_pad = NULL;
     self->sink_probe = 0;
   }
+  self->toggle = 0;
+  self->sink_es = FALSE;
+  self->sink_conv = 0;
+  self->sink_state = 0;
+  self->sink_wait = 0;
+  self->sink_recaps = 0;
+  g_atomic_int_set (&self->recaps, 0);
+  g_atomic_int_set (&self->hold, 0);
   if (self->sink)
     g_object_set (self->sink, "pcm-multi-ch", self->sink_multi_ch, NULL);
   g_clear_object (&self->sink);
@@ -718,7 +809,7 @@ sink_unhook (GstEarcPass * self)
   }
 }
 
-/* the demuxers in this pipeline, by factory name ("qtdemux", ...; g_free it) */
+/* the demuxers and parsers in this pipeline, by factory name ("qtdemux", ...; g_free it) */
 static gchar *
 demuxers (GstEarcPass * self)
 {
@@ -730,7 +821,7 @@ demuxers (GstEarcPass * self)
   while (gst_iterator_next (it, &v) == GST_ITERATOR_OK) {
     GstElementFactory *f = gst_element_get_factory (GST_ELEMENT (g_value_get_object (&v)));
     const gchar *klass = f ? gst_element_factory_get_metadata (f, GST_ELEMENT_METADATA_KLASS) : NULL;
-    if (klass && strstr (klass, "Demux"))
+    if (klass && (strstr (klass, "Demux") || strstr (klass, "Parser")))
       g_string_append_printf (names, "%s%s", names->len ? ", " : "", GST_OBJECT_NAME (f));
     g_value_reset (&v);
   }
@@ -819,82 +910,8 @@ bypass_converter (void)
   return found;
 }
 
-/* LG's pipeline: its id (argv: -scom.webos.pipeline.<id>) and the audio resource of its sink */
-static void
-main_pipeline_info (GstEarcPass * self)
-{
-  gchar *buf = NULL;
-  gsize len = 0;
-  const char *key = "-scom.webos.pipeline.";
-  if (g_file_get_contents ("/proc/self/cmdline", &buf, &len, NULL))
-    for (gsize i = 0; i < len; i += strlen (buf + i) + 1)
-      if (g_str_has_prefix (buf + i, key)) {
-        g_strlcpy (self->main_id, buf + i + strlen (key), sizeof self->main_id);
-        break;
-      }
-  g_free (buf);
-
-  guint index = G_MAXUINT;
-  if (self->sink)
-    g_object_get (self->sink, "index", &index, NULL);
-  g_snprintf (self->main_resource, sizeof self->main_resource, "ADEC%u", index < 8 ? index : 0);
-  elog ("LG pipeline %s, its sink on %s", self->main_id[0] ? self->main_id : "?", self->main_resource);
-}
-
 #define PCM_CH 8
-#define PCM_REPORT_CH 6
-#define REPORT_GAP G_USEC_PER_SEC
-#define REPORTS_MAX 20
-
-/* The codec of LG's pipeline, under its id: "truehd" (bitstream) or 6-channel "pcm". LG's
- * pipeline reports TrueHD as "true-hd" and DTS as "unknown", which the audio service takes for
- * PCM (stereo), when the playback starts and resumes; this report puts it right. */
-static void
-report (GstEarcPass * self, gboolean bitstream)
-{
-  const char *codec = bitstream ? "truehd" : "pcm";
-  gchar *a = g_strdup_printf ("{\"categoryType\":\"audioInputInfo\",\"requestType\":"
-      "\"setAudioInputInfo\",\"activeState\":true,\"pipelineInfo\":{\"pipelineId\":\"%s\","
-      "\"streamType\":\"umimedia\",\"contentType\":\"movie\",\"sourceType\":\"MEDIA\","
-      "\"resource\":\"%s\",\"sourceAttribute\":\"MEDIA\",\"reset\":false,\"gameInfo\":"
-      "{\"isGameMode\":false}},\"categoryInfo\":{\"codec\":\"%s\",\"channel\":%d,"
-      "\"immersive\":\"none\"}}", self->main_id, self->main_resource, codec,
-      bitstream ? LINK_CHANNELS : PCM_REPORT_CH);
-  elog ("%s report", codec);
-  g_free (luna_call (QUALITY_URL, a));
-  g_free (a);
-}
-
-/* Reports when asked (report_due), at least REPORT_GAP apart (each report reconfigures the
- * output; LG's pipeline reports once when the playback starts or resumes, so a report that came
- * just before it is soon repeated), at most REPORTS_MAX times per mode and per resume or seek,
- * and only 3 times while eARC has not yet been in the wanted mode (it may never get there, as
- * with WOW Orchestra). */
-static gpointer
-reporter_thread (gpointer data)
-{
-  GstEarcPass *self = data;
-  gint64 last = 0;
-  g_mutex_lock (&self->lock);
-  while (self->running) {
-    gint64 now = g_get_monotonic_time ();
-    if (!self->report_due || self->reports >= REPORTS_MAX || (!self->ok_seen && self->reports >= 3)) {
-      g_cond_wait (&self->cond, &self->lock);
-    } else if (last && now - last < REPORT_GAP) {
-      g_cond_wait_until (&self->cond, &self->lock, last + REPORT_GAP);
-    } else {
-      self->report_due = FALSE;
-      gboolean bitstream = self->bitstream;
-      g_mutex_unlock (&self->lock);
-      report (self, bitstream);
-      last = g_get_monotonic_time ();
-      g_mutex_lock (&self->lock);
-      self->reports++;
-    }
-  }
-  g_mutex_unlock (&self->lock);
-  return NULL;
-}
+#define PCM_INFO_CH 6
 
 /* Follows the sound settings (a settings service subscription) and keeps self->want in step. */
 static gpointer
@@ -907,7 +924,7 @@ watcher_thread (gpointer data)
   };
   GPid pid;
   if (!g_spawn_async_with_pipes (NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL
-          | G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL, &pid, NULL, &out, NULL, NULL)) {
+          | G_SPAWN_DO_NOT_REAP_CHILD, die_with_parent, NULL, &pid, NULL, &out, NULL, NULL)) {
     elog ("settings subscription: cannot start luna-send");
     return NULL;
   }
@@ -945,7 +962,7 @@ watcher_thread (gpointer data)
   g_free (output);
   g_free (digital);
   close (out);
-  g_mutex_lock (&self->lock);   /* no kill from threads_stop once the pid may be reused */
+  g_mutex_lock (&self->lock);   /* no kill from watcher_stop once the pid may be reused */
   self->watcher_pid = 0;
   g_mutex_unlock (&self->lock);
   waitpid (pid, NULL, 0);
@@ -953,61 +970,28 @@ watcher_thread (gpointer data)
   return NULL;
 }
 
-/* the reporter and (unless passthrough is turned off) the settings watcher, from the first output
- * on */
+/* the settings watcher, from the first output on, unless passthrough is turned off */
 static void
-threads_start (GstEarcPass * self)
+watcher_start (GstEarcPass * self)
 {
-  if (self->reporter)
+  if (self->watcher || !self->enabled)
     return;
-  main_pipeline_info (self);
   self->running = TRUE;
-  self->reporter = g_thread_new ("earcpass-report", reporter_thread, self);
-  if (self->enabled)
-    self->watcher = g_thread_new ("earcpass-settings", watcher_thread, self);
+  self->watcher = g_thread_new ("earcpass-settings", watcher_thread, self);
 }
 
 static void
-threads_stop (GstEarcPass * self)
+watcher_stop (GstEarcPass * self)
 {
-  if (!self->reporter)
+  if (!self->watcher)
     return;
   g_mutex_lock (&self->lock);
   self->running = FALSE;
-  self->report_due = FALSE;
   if (self->watcher_pid)
     kill (self->watcher_pid, SIGKILL);
-  g_cond_signal (&self->cond);
   g_mutex_unlock (&self->lock);
-  g_thread_join (self->reporter);
-  if (self->watcher)
-    g_thread_join (self->watcher);
-  self->reporter = self->watcher = NULL;
-}
-
-/* a resume or a seek: the playback reports its own codec again, which may take eARC out of the
- * wanted mode, so the reporter may report again as often as at the start */
-static void
-reports_reset (GstEarcPass * self)
-{
-  g_mutex_lock (&self->lock);
-  self->reports = 0;
-  g_cond_signal (&self->cond);
-  g_mutex_unlock (&self->lock);
-}
-
-/* eARC is (OK) or is not in the mode the current mode wants: ask the reporter for a report of the
- * current mode's codec, or withdraw the request */
-static void
-earc_checked (GstEarcPass * self, gboolean ok)
-{
-  g_mutex_lock (&self->lock);
-  self->ok_seen |= ok;
-  if (ok != !self->report_due) {
-    self->report_due = !ok;
-    g_cond_signal (&self->cond);
-  }
-  g_mutex_unlock (&self->lock);
+  g_thread_join (self->watcher);
+  self->watcher = NULL;
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -1046,9 +1030,9 @@ decoder_open (GstEarcPass * self)
   self->dpctx = avcodec_alloc_context3 (NULL);
   if (!self->dctx || !self->frame || !self->dpkt || !self->dparser || !self->dpctx)
     goto fail;
-  /* the stream's own lossless 5.1 presentation, when it has one */
-  if (self->codec == AV_CODEC_ID_TRUEHD)
-    av_opt_set (self->dctx, "downmix", "5.1(side)", AV_OPT_SEARCH_CHILDREN);
+  /* the stream's own 5.1 presentation, when it has one (TrueHD's 6-channel substream, the DTS core
+   * without its 6.1/7.1 extension, DTS-HD MA's first channel set): the output is 5.1 */
+  av_opt_set (self->dctx, "downmix", "5.1(side)", AV_OPT_SEARCH_CHILDREN);
   if (avcodec_open2 (self->dctx, codec, NULL) < 0)
     goto fail;
   self->dpctx->codec_id = self->codec;
@@ -1166,7 +1150,6 @@ decode_frame (GstEarcPass * self, const guint8 * data, gsize size, GstClockTime 
 /* ------------------------------------------------------------------------------------------ */
 
 #define FALLBACK_AFTER (4 * LINK_BYTE_RATE)    /* 4 s of link sent */
-#define CONVERTER_SEARCH (2 * G_USEC_PER_SEC)
 
 /* bitstream: the link as 8-channel 16-bit PCM at 192 kHz, with Kodi's description of it (LG's
  * sink then feeds it to its renderer's bypass input); decoding: 8-channel PCM at RATE */
@@ -1194,42 +1177,63 @@ send_caps (GstEarcPass * self, int rate)
   return ok;
 }
 
+/* LG's pipeline reports the codec of a track to the audio service, which sets the eARC output by
+ * it, as the track's mime type minus "audio/x-": "true-hd" for TrueHD and "unknown" for DTS in
+ * MKV, both taken for PCM (stereo). A "media-info" message with the input's stream id and a
+ * "mime-type" sets the mime type it goes by (libpf, Pipeline::handleGstMediaInfoAudio), and the
+ * pipeline reports again: "truehd" (the DTS link goes as MAT too) or 6-channel "pcm". It reports
+ * the same again whenever it reconnects its audio (a resume). */
+static void
+post_media_info (GstEarcPass * self, gboolean bitstream)
+{
+  const char *mime = bitstream ? "audio/x-truehd" : "audio/x-pcm";
+  if (!self->stream_id) {
+    elog ("media-info: no stream id");
+    return;
+  }
+  GstStructure *s = gst_structure_new ("media-info", "stream-id", G_TYPE_STRING, self->stream_id,
+      "type", G_TYPE_INT, 0, "mime-type", G_TYPE_STRING, mime, NULL);
+  if (!bitstream)
+    gst_structure_set (s, "channels", G_TYPE_INT, PCM_INFO_CH, NULL);
+  elog ("media-info %s for %s", mime, self->stream_id);
+  gst_element_post_message (GST_ELEMENT (self), gst_message_new_application (GST_OBJECT (self), s));
+}
+
 /* Set the element up for MODE (bitstream or decoding): packer or decoder, caps. Used at the
  * start and when the sound settings change or eARC never takes the bitstream. */
 static gboolean
 set_mode (GstEarcPass * self, gboolean bitstream, const char *why)
 {
   elog ("%s mode (%s)", bitstream ? "bitstream" : "decoding", why);
-  g_mutex_lock (&self->lock);
+  post_media_info (self, bitstream);
   self->bitstream = bitstream;
-  self->report_due = FALSE;
-  self->ok_seen = FALSE;
-  self->reports = 0;
-  g_mutex_unlock (&self->lock);
   self->direct = -1;
   self->silent = FALSE;
   self->reached = FALSE;
   self->mode_bytes = 0;
-  self->converter = 0;
-  self->converter_until = 0;
   self->next_check = 0;
   if (bitstream) {
     decoder_free (self);
     if (!packer_open (self))
       return FALSE;
-    self->n_before = list_converters (self->before);
-    g_atomic_int_set (&self->first_converter, 0);
   } else {
     packer_free (self);
     if (!decoder_open (self))
       return FALSE;
   }
-  return send_caps (self, self->rate);
+  /* Caps go out with the first buffer of the mode, never two without data between them: LG's sink
+   * reopens its renderer for new caps and crashes the pipeline on a second set before any data
+   * (null module in aud_module_new_output). Until a frame is packed the stream may still turn out
+   * to be one the link cannot carry (DTS Express); the decoder gives the real rate only with its
+   * first frame (push_pcm sends the decoding caps then). A new input in bitstream mode (a change
+   * between TrueHD and DTS tracks) sends them again: the sink reopens its renderer, and the
+   * receiver switches to the new format only then (without it, it stayed on Dolby for DTS). */
+  self->caps_due = bitstream;
+  return TRUE;
 }
 
-/* decoding: the PCM collected in self->out, as one buffer; every 0.25 s, check that eARC carries
- * multichannel PCM (LG's pipeline reports "true-hd" when the playback starts and resumes, for
- * which the audio service picks stereo) */
+/* decoding: the PCM collected in self->out, as one buffer; every 0.25 s, the eARC output type in
+ * the log when it has changed */
 static GstFlowReturn
 push_pcm (GstEarcPass * self)
 {
@@ -1246,45 +1250,17 @@ push_pcm (GstEarcPass * self)
   GST_BUFFER_DURATION (b) = gst_util_uint64_scale (self->out_samples, GST_SECOND, self->out_rate);
   g_byte_array_set_size (self->out, 0);
   self->out_samples = 0;
-  threads_start (self);
+  watcher_start (self);
   gint64 now = g_get_monotonic_time ();
   if (now >= self->next_check) {
-    long on = 0, v[5];
-    if (ctl_read (EARC_ON_OFF, &on, 1) && on == 1 && ctl_read (EARC_OUTPUT_TYPE, v, 5))
-      earc_checked (self, v[1] == 1 && v[2] >= 6);
     log_earc (self);
     self->next_check = now + G_USEC_PER_SEC / 4;
   }
   return gst_pad_push (self->srcpad, b);
 }
 
-/* bitstream, eARC in TrueHD mode: set the converter on the bypass path again (each switch into
- * TrueHD mode reroutes the output, which resets it). It is found in the module graph, which is
- * connected shortly after the switch; if it is not found within CONVERTER_SEARCH, the one set at
- * the first buffer is taken. TRUE once set. */
-static gboolean
-find_converter (GstEarcPass * self, gint64 now)
-{
-  if (self->converter)
-    return TRUE;
-  guint32 c = bypass_converter ();
-  if (!c) {
-    if (!self->converter_until)
-      self->converter_until = now + CONVERTER_SEARCH;
-    if (now < self->converter_until || !(c = (guint32) g_atomic_int_get (&self->first_converter)))
-      return FALSE;
-    elog ("no bypass path in the module graph: the converter set at the first buffer");
-  } else if (c != (guint32) g_atomic_int_get (&self->first_converter)) {
-    elog ("the bypass path's converter is not the one set at the first buffer");
-  }
-  self->converter_until = 0;
-  configure_converter (self->converter = c);
-  return TRUE;
-}
-
-/* bitstream: the whole link frames collected in self->link, as one buffer; silence until eARC is
- * in TrueHD mode and the converter is set (the bursts would play as noise), and a report while
- * eARC is not; decoding instead if eARC has not taken the bitstream within 4 s of it sent
+/* bitstream: the whole link frames collected in self->link, as one buffer (gate() silences them
+ * at the sink until they can reach the receiver); decoding instead if eARC has not taken the bitstream within 4 s of it sent
  * (counted in link data, not on the clock: the time the sink waits for the playback to start,
  * while the player buffers, does not count) */
 static GstFlowReturn
@@ -1293,22 +1269,24 @@ push_link (GstEarcPass * self)
   guint n = self->link->len - self->link->len % LINK_BPF;
   if (!n || !GST_CLOCK_TIME_IS_VALID (self->base))
     return GST_FLOW_OK;
-  threads_start (self);
-  gint64 now = g_get_monotonic_time ();
-  gboolean earc = earc_truehd ();
-  if (!earc) {                  /* the next switch reroutes the output: set the converter again */
-    self->converter = 0;
-    self->converter_until = 0;
+  if (g_atomic_int_compare_and_exchange (&self->recaps, 1, 0))
+    self->caps_due = TRUE;
+  if (self->caps_due) {
+    /* the converters before the caps: the sink creates the link's with the first buffer after
+     * them (the probe takes the newest one since) */
+    self->n_before = list_converters (self->before);
+    if (!send_caps (self, LINK_RATE))
+      return GST_FLOW_NOT_NEGOTIATED;
+    self->caps_due = FALSE;
   }
-  gboolean ok = earc && find_converter (self, now);
-  earc_checked (self, earc);
-  if (ok != !self->silent || !self->bursts) {
-    elog ("%s", ok ? "eARC in TrueHD mode: bursts" : earc ? "eARC in TrueHD mode, converter "
-        "not found yet: silence" : "eARC not in TrueHD mode: silence");
+  watcher_start (self);
+  gboolean earc = earc_truehd ();
+  if (earc != !self->silent || !self->bursts) {
+    elog ("%s", earc ? "eARC in TrueHD mode" : "eARC not in TrueHD mode");
     log_earc (self);
   }
-  self->reached |= ok;
-  self->silent = !ok;
+  self->reached |= earc;
+  self->silent = !earc;
   if (!self->reached && self->mode_bytes >= FALLBACK_AFTER) {
     self->fallback = TRUE;
     g_byte_array_set_size (self->link, 0);
@@ -1316,10 +1294,7 @@ push_link (GstEarcPass * self)
         GST_FLOW_NOT_NEGOTIATED;
   }
   GstBuffer *b = gst_buffer_new_allocate (NULL, n, NULL);
-  if (ok)
-    gst_buffer_fill (b, 0, self->link->data, n);
-  else
-    gst_buffer_memset (b, 0, 0, n);
+  gst_buffer_fill (b, 0, self->link->data, n);
   GST_BUFFER_PTS (b) = self->base + gst_util_uint64_scale (self->link_bytes, GST_SECOND,
       LINK_BYTE_RATE);
   GST_BUFFER_DURATION (b) = gst_util_uint64_scale (n, GST_SECOND, LINK_BYTE_RATE);
@@ -1361,15 +1336,27 @@ chain (GstPad * pad, GstObject * parent, GstBuffer * buf)
   }
   GstClockTime pts = GST_BUFFER_PTS (buf);
   GstMapInfo map;
+  gboolean ok = TRUE;
   if (gst_buffer_map (buf, &map, GST_MAP_READ)) {
-    if (map.size > self->skip) {
-      const guint8 *data = map.data + self->skip;
-      gsize size = map.size - self->skip;
+    if (map.size) {
+      const guint8 *data = map.data;
+      gsize size = map.size;
       if (self->direct)         /* from the first buffer that is not one frame on: the parser */
         self->direct = whole_frame (self->codec, data, size);
       if (self->bitstream) {
         split (self, self->parser, self->pctx, pack_frame, data, size, pts);
         avio_flush (self->mux->pb);
+        /* DTS the link cannot carry: decode, from this buffer on. DTS-HD type IV bursts carry
+         * DTS with its core, 16-bit big-endian, at 48 kHz or a multiple: not DTS Express (no
+         * core), 14-bit or little-endian DTS (DTS CDs), or DTS at 44.1 kHz. */
+        if (self->unpacked >= UNPACKED_MAX) {
+          self->fallback = TRUE;
+          ok = set_mode (self, FALSE, "DTS the link cannot carry: DTS Express, DTS CD or 44.1 kHz");
+          if (ok) {
+            self->direct = whole_frame (self->codec, data, size);
+            split (self, self->dparser, self->dpctx, decode_frame, data, size, pts);
+          }
+        }
       } else {
         split (self, self->dparser, self->dpctx, decode_frame, data, size, pts);
       }
@@ -1378,6 +1365,8 @@ chain (GstPad * pad, GstObject * parent, GstBuffer * buf)
     gst_buffer_unmap (buf, &map);
   }
   gst_buffer_unref (buf);
+  if (!ok)
+    return GST_FLOW_NOT_NEGOTIATED;
   return self->bitstream ? push_link (self) : push_pcm (self);
 }
 
@@ -1407,13 +1396,7 @@ sink_event (GstPad * pad, GstObject * parent, GstEvent * event)
       GstStructure *s = gst_caps_get_structure (caps, 0);
       const gchar *id = gst_structure_get_string (s, "codec-id");
       const gchar *name = gst_structure_get_name (s);
-      gboolean dvd = !strcmp (name, "audio/x-private1-dts");
-      gboolean dts = g_str_has_prefix (name, "audio/x-dts") || dvd || (id && !strcmp (id, "A_DTS"));
-      /* DVD audio (VOB): each buffer starts with the 2-byte first access unit pointer of the
-       * private stream 1 header, which psdemux leaves for the decoder */
-      self->skip = dvd ? 2 : 0;
-      self->rate = 48000;
-      gst_structure_get_int (s, "rate", &self->rate);
+      gboolean dts = g_str_has_prefix (name, "audio/x-dts") || (id && !strcmp (id, "A_DTS"));
       gchar *str = gst_caps_to_string (caps), *from = demuxers (self);
       elog ("earcpass %s: input %s, from %s", PACKAGE_VERSION, str, from[0] ? from : "?");
       g_free (str);
@@ -1432,10 +1415,20 @@ sink_event (GstPad * pad, GstObject * parent, GstEvent * event)
         elog ("the playback is under way: decoding, passthrough from the next playback");
         self->later = TRUE;
       }
+      /* the old input's link still queued in front of the sink is silenced until these caps
+       * get there (gate) */
+      if (!first && self->bitstream)
+        g_atomic_int_set (&self->hold, 1);
       return set_mode (self, want && !underway, first ? "start" : "new input");
     }
+    case GST_EVENT_STREAM_START:{
+      const gchar *sid;
+      gst_event_parse_stream_start (event, &sid);
+      g_free (self->stream_id);
+      self->stream_id = g_strdup (sid);
+      break;
+    }
     case GST_EVENT_FLUSH_STOP:
-      reports_reset (self);
       if (self->dctx) {
         avcodec_flush_buffers (self->dctx);
         av_parser_close (self->dparser);
@@ -1462,12 +1455,11 @@ sink_event (GstPad * pad, GstObject * parent, GstEvent * event)
 static void
 stop (GstEarcPass * self)
 {
-  threads_stop (self);
+  watcher_stop (self);
   sink_unhook (self);
   packer_free (self);
   decoder_free (self);
   self->caps_rate = 0;
-  self->converter = 0;
   self->silent = FALSE;
   self->fallback = FALSE;
   self->later = FALSE;
@@ -1501,8 +1493,6 @@ change_state (GstElement * element, GstStateChange transition)
   /* LG's sink needs pcm-multi-ch before it opens, so watch for it from the start */
   if (transition == GST_STATE_CHANGE_NULL_TO_READY || transition == GST_STATE_CHANGE_READY_TO_PAUSED)
     sink_hook (self);
-  if (transition == GST_STATE_CHANGE_PAUSED_TO_PLAYING)
-    reports_reset (self);
   GstStateChangeReturn ret = GST_ELEMENT_CLASS (gst_earc_pass_parent_class)->change_state (element,
       transition);
   if (transition == GST_STATE_CHANGE_PAUSED_TO_READY) {
@@ -1525,8 +1515,8 @@ finalize (GObject * object)
   stop (self);
   g_byte_array_unref (self->link);
   g_byte_array_unref (self->out);
+  g_free (self->stream_id);
   g_mutex_clear (&self->lock);
-  g_cond_clear (&self->cond);
   G_OBJECT_CLASS (gst_earc_pass_parent_class)->finalize (object);
 }
 
@@ -1545,7 +1535,6 @@ gst_earc_pass_init (GstEarcPass * self)
   self->base = GST_CLOCK_TIME_NONE;
   self->direct = -1;
   g_mutex_init (&self->lock);
-  g_cond_init (&self->cond);
 }
 
 static void
