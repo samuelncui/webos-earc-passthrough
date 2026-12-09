@@ -15,5 +15,8 @@ ssh "$HOST" 'cd / && tar cf - lib/ld-linux.so.3 lib/libc.so.6 lib/libm.so.6 lib/
 	usr/lib/libgsttag-1.0.so.0* usr/lib/libgstaudio-1.0.so.0* usr/lib/libgstvideo-1.0.so.0* \
 	usr/lib/libgstpbutils-1.0.so.0* usr/lib/libgstcodecparsers-1.0.so.0* \
 	usr/lib/libgstmpegts-1.0.so.0* usr/lib/libgstriff-1.0.so.0* \
-	usr/lib/libgstrtp-1.0.so.0* usr/lib/libgstsubtitle-1.0.so.0* usr/lib/libz.so.1*' </dev/null | tar xf - -C "$OUT"
+	usr/lib/libgstrtp-1.0.so.0* usr/lib/libgstsubtitle-1.0.so.0* usr/lib/libz.so.1* \
+	usr/lib/libgio-2.0.so.0* usr/lib/libgmodule-2.0.so.0* usr/lib/libmount.so.1* \
+	usr/lib/libgcc_s.so.1 usr/lib/libsoup-2.4.so.1* usr/lib/libxml2.so.2* usr/lib/libcrypto.so.3 \
+	usr/lib/libgstnet-1.0.so.0* usr/lib/libgstapp-1.0.so.0*' </dev/null | tar xf - -C "$OUT"
 ls "$OUT/lib" "$OUT/usr/lib"

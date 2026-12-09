@@ -1,13 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # webOSbrew boot hook (installed as /var/lib/webosbrew/init.d/20-earcpass): put
-# webos-earc-passthrough's copies of LG's demuxer plugins in place before the registry overlay
+# webos-earc-passthrough's copies of LG's GStreamer components in place before the registry overlay
 # hook (30-gst-overlay) builds the registry.
 # Skip it for a boot: touch /var/lib/webosbrew/gst-overlay.disabled
 LOG=/tmp/earcpass-boot.log
 [ -e /var/lib/webosbrew/gst-overlay.disabled ] && { echo "$(date +%T) disabled flag present, skipping" >>"$LOG"; exit 0; }
 {
-	echo "$(date +%T) binding LG demuxer copies"
-	sh /media/developer/earcpass/lg-demuxers.sh bind
+	echo "$(date +%T) binding the copies of LG's components"
+	sh /media/developer/earcpass/lg-plugins.sh bind
 } >>"$LOG" 2>&1
 exit 0
