@@ -13,7 +13,15 @@ main() {
 	echo "$(date +%T) boot hook start, uptime $(cut -d' ' -f1 /proc/uptime)s"
 	i=0
 	while [ ! -f /mnt/flash/data/gst_1_0_registry.arm.bin ] && [ $i -lt 60 ]; do sleep 2; i=$((i + 1)); done
-	sh "$OVERLAY" install || { echo "overlay not installed"; return 1; }
+	# at boot the new registry has vanished from /tmp between its build and the mount (twice on
+	# 2026-12-08; what removes it is not known): build and mount again
+	n=1
+	until sh "$OVERLAY" install; do
+		[ $n -ge 3 ] && { echo "overlay not installed"; return 1; }
+		n=$((n + 1))
+		echo "attempt $n in 5 s"
+		sleep 5
+	done
 	for p in $(pidof starfish-media-pipeline); do
 		n=$(for t in /proc/$p/task/*; do cat "$t/comm" 2>/dev/null; done | grep -vxE 'starfish-media-|tLibSystrim|tFragmentation' | wc -l)
 		if [ "$n" -eq 0 ]; then echo "stopping idle pipeline $p"; kill "$p"; else echo "leaving busy pipeline $p"; fi
