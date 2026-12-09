@@ -5,6 +5,8 @@
     tests/soundbar.py HOST [MSG ...]      e.g. FUNC_VIEW_INFO SPK_LIST_VIEW_INFO
     tests/soundbar.py HOST --watch SECONDS
     tests/soundbar.py HOST --volume [N]       print the volume, then set it to N
+    tests/soundbar.py HOST --eq [N]           print the sound mode, then set it to N (0 Standard,
+                                              19 AI Sound Pro: temescal's numbering)
 
 Each message is {"cmd": "get", "msg": MSG}; replies are printed as JSON. --watch polls the
 format of the audio the soundbar receives (s_audio_source of SPK_LIST_VIEW_INFO, e.g. "PCM",
@@ -70,6 +72,15 @@ def replies(sock, wait):
             return
 
 
+def eq(sock):
+    send(sock, "EQ_VIEW_INFO")
+    for r in replies(sock, 1):
+        mode = (r.get("data") or {}).get("i_curr_eq")
+        if mode is not None:
+            return mode
+    return None
+
+
 def volume(sock):
     send(sock, "SPK_LIST_VIEW_INFO")
     for r in replies(sock, 1):
@@ -113,6 +124,16 @@ def main():
                 time.sleep(1)
             else:
                 sys.exit(f"soundbar volume still not {want}")
+    elif len(sys.argv) > 2 and sys.argv[2] == "--eq":
+        mode = eq(sock)
+        print(mode)
+        if len(sys.argv) > 3 and mode != int(sys.argv[3]):
+            body = encrypt(json.dumps({"cmd": "set", "data": {"i_curr_eq": int(sys.argv[3])},
+                                       "msg": "EQ_VIEW_INFO"}).encode())
+            sock.sendall(b"\x10" + struct.pack(">I", len(body)) + body)
+            list(replies(sock, 1))
+            if eq(sock) != int(sys.argv[3]):
+                sys.exit(f"soundbar sound mode still not {sys.argv[3]}")
     else:
         for m in sys.argv[2:] or ["FUNC_VIEW_INFO", "SPK_LIST_VIEW_INFO", "SETTING_VIEW_INFO",
                                   "PRODUCT_INFO", "EQ_VIEW_INFO"]:
