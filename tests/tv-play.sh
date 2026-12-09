@@ -10,9 +10,12 @@
 # plughw:0,0) next to the speakers and finds with tests/mic.py when which audio track of SAMPLE
 # was heard (out.json). GAINS=1 also records the DSP's gain modules during the playback. With
 # SOUNDBAR=host (an LG network soundbar) it prints the input format the soundbar reports, and
-# with SOUNDBAR_VOL=n it plays at that soundbar volume and restores the old one afterwards.
+# with SOUNDBAR_VOL=n it sets that soundbar volume first (and leaves it). A directory as SAMPLE
+# is an HLS or DASH stream (its index.m3u8 or index.mpd and segments).
 #   TV_HOST=tv tests/tv-play.sh SAMPLE.mkv [SECONDS]
-# Restores the sound output, digital output and volume afterwards.
+# Restores the sound output and digital output afterwards if it changed them. One SSH connection
+# serves the whole run, the last sample stays on the TV for the next run, and LG's settings and the
+# soundbar's volume are changed only when they differ: most of a run is the playback itself.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 sample=${1:?usage: tv-play.sh SAMPLE.mkv [SECONDS]}
@@ -24,58 +27,82 @@ mic=${MIC:-plughw:0,0}
 # one test at a time per TV: a second run waits for the first
 exec 9>"/tmp/tv-play-$host.lock"
 flock 9
-tv() { ssh -o BatchMode=yes "root@$host" "$@"; }
-luna() { tv "f=/tmp/tvplay.\$\$; luna-send -i '$1' '$2' >\$f 2>&1 & p=\$!; sleep 1.5; kill \$p 2>/dev/null; head -c 400 \$f; rm -f \$f"; }
+SSHO=(-o BatchMode=yes -o ControlMaster=auto -o "ControlPath=/tmp/tv-play-ssh-$host" -o ControlPersist=30)
+# (not the lock: the connection's master outlives a command)
+tv() { ssh "${SSHO[@]}" "root@$host" "$@" 9>&-; }
+# luna-send -i: its first reply, at most 2 s (it runs until killed, and may ignore SIGTERM)
+luna() { tv "f=/tmp/tvplay.\$\$; luna-send -i '$1' '$2' >\$f 2>&1 & p=\$!; i=0; while [ ! -s \$f ] && [ \$i -lt 40 ]; do sleep 0.05; i=\$((i + 1)); done; sleep 0.05; kill \$p 2>/dev/null; sleep 0.1; kill -9 \$p 2>/dev/null; head -c 400 \$f; rm -f \$f"; }
 log() { echo "$(date +%T) $*"; }
 
 prev=$(luna luna://com.webos.settingsservice/getSystemSettings '{"category":"sound","keys":["soundOutput","soundOutputDigital"]}')
 p_out=$(grep -o '"soundOutput":"[^"]*"' <<<"$prev" | cut -d'"' -f4)
 p_dig=$(grep -o '"soundOutputDigital":"[^"]*"' <<<"$prev" | cut -d'"' -f4)
 [[ -n $p_out && -n $p_dig ]] || { echo "could not read the sound settings: $prev" >&2; exit 1; }
-sb_vol=
-# the soundbar volume is set and restored with the TV's output in place and settled: switching
-# between TV speakers + soundbar and soundbar only changes the soundbar's volume too
 screen_guard=
 restore() {
-	luna luna://com.webos.service.apiadapter/audio/changeSoundOutput "{\"output\":\"$p_out\"}" >/dev/null
-	luna luna://com.webos.settingsservice/setSystemSettings "{\"category\":\"sound\",\"settings\":{\"soundOutputDigital\":\"$p_dig\"}}" >/dev/null
-	log "restored $p_out / $p_dig"
-	if [[ -n $sb_vol ]]; then
-		sleep 4
-		python3 -I "$HERE/soundbar.py" "$SOUNDBAR" --volume "$sb_vol" >/dev/null &&
-			log "soundbar volume back to $sb_vol" || log "WARNING: soundbar volume not restored to $sb_vol"
+	# as they are now: a step (digital:...) may have changed them during the playback
+	local now c_out c_dig
+	now=$(luna luna://com.webos.settingsservice/getSystemSettings '{"category":"sound","keys":["soundOutput","soundOutputDigital"]}')
+	c_out=$(grep -o '"soundOutput":"[^"]*"' <<<"$now" | cut -d'"' -f4)
+	c_dig=$(grep -o '"soundOutputDigital":"[^"]*"' <<<"$now" | cut -d'"' -f4)
+	if [[ $c_out != "$p_out" ]]; then
+		luna luna://com.webos.service.apiadapter/audio/changeSoundOutput "{\"output\":\"$p_out\"}" >/dev/null
 	fi
+	if [[ $c_dig != "$p_dig" ]]; then
+		luna luna://com.webos.settingsservice/setSystemSettings "{\"category\":\"sound\",\"settings\":{\"soundOutputDigital\":\"$p_dig\"}}" >/dev/null
+	fi
+	[[ $c_out == "$p_out" && $c_dig == "$p_dig" ]] || log "restored $p_out / $p_dig"
 	if [[ -n $screen_guard ]]; then
 		tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; rm -f /tmp/tvplay-screen.pid /tmp/tvplay-ps'
 	fi
 	luna luna://com.webos.service.tvpower/power/turnOffScreen '{}' >/dev/null
 	log "screen off"
+	tv 'kill $(cat /tmp/tvplay-syslog.pid 2>/dev/null) 2>/dev/null; rm -rf /tmp/tvplay-player /tmp/tvplay-syslog /tmp/tvplay-syslog.pid /tmp/tv-app.py /tmp/tv-app.ipk' || true
+	ssh "${SSHO[@]}" -O exit "root@$host" 2>/dev/null 9>&- || true
 }
 trap restore EXIT
-if [[ -n ${SOUNDBAR:-} && -n ${SOUNDBAR_VOL:-} ]]; then
-	sb_vol=$(python3 -I "$HERE/soundbar.py" "$SOUNDBAR" --volume)
+trap 'exit 130' INT TERM   # stopped from outside: still put the settings back
+# TVPLAY_REAPPLY=1: set them even when they are already so (that resets the TV's audio output)
+if [[ $p_out != "$out" || -n ${TVPLAY_REAPPLY:-} ]]; then
+	luna luna://com.webos.service.apiadapter/audio/changeSoundOutput "{\"output\":\"$out\"}" >/dev/null
 fi
-luna luna://com.webos.service.apiadapter/audio/changeSoundOutput "{\"output\":\"$out\"}" >/dev/null
-luna luna://com.webos.settingsservice/setSystemSettings "{\"category\":\"sound\",\"settings\":{\"soundOutputDigital\":\"$dig\"}}" >/dev/null
+if [[ $p_dig != "$dig" || -n ${TVPLAY_REAPPLY:-} ]]; then
+	luna luna://com.webos.settingsservice/setSystemSettings "{\"category\":\"sound\",\"settings\":{\"soundOutputDigital\":\"$dig\"}}" >/dev/null
+fi
 log "sound output $out, digital $dig (was $p_out / $p_dig)"
-if [[ -n $sb_vol ]]; then
-	sleep 4
-	python3 -I "$HERE/soundbar.py" "$SOUNDBAR" --volume "$SOUNDBAR_VOL" >/dev/null
-	log "soundbar volume $SOUNDBAR_VOL (was $sb_vol)"
+# the soundbar volume, when it differs; a change of the TV's output changes the soundbar's volume
+# too, so it is set once that has settled
+# the soundbar's Standard sound mode (AI Sound Pro adapts to the content: recordings would differ)
+if [[ -n ${SOUNDBAR:-} ]]; then
+	python3 -I "$HERE/soundbar.py" "$SOUNDBAR" --eq 0 >/dev/null || log "WARNING: soundbar not in Standard mode"
+fi
+if [[ -n ${SOUNDBAR:-} && -n ${SOUNDBAR_VOL:-} ]]; then
+	[[ $p_out != "$out" ]] && sleep 4
+	sb_vol=$(python3 -I "$HERE/soundbar.py" "$SOUNDBAR" --volume)
+	if [[ $sb_vol != "$SOUNDBAR_VOL" ]]; then
+		python3 -I "$HERE/soundbar.py" "$SOUNDBAR" --volume "$SOUNDBAR_VOL" >/dev/null
+		log "soundbar volume $SOUNDBAR_VOL (was $sb_vol)"
+	fi
 fi
 
 ext=${sample##*.}
-tv "rm -f /tmp/tvplay-sample.*"
-scp -q -o BatchMode=yes "$sample" "root@$host:/tmp/tvplay-sample.$ext"
-scp -q -o BatchMode=yes "$HERE/tv-app.py" "root@$host:/tmp/"
+[[ -d $sample ]] && ext=hls
+# the sample, unless the TV still has it from the run before (one sample only: /tmp is RAM)
+key=$(find "$sample" -type f -printf '%P %s %T@\n' | sort | md5sum | cut -c1-12)
+if ! tv "[ -f /tmp/tvplay-sample.key ] && [ \"\$(cat /tmp/tvplay-sample.key)\" = $key ]"; then
+	tv "rm -rf /tmp/tvplay-sample.*"
+	scp -q -r "${SSHO[@]}" "$sample" "root@$host:/tmp/tvplay-sample.$ext" 9>&-
+	tv "echo $key >/tmp/tvplay-sample.key"
+fi
+scp -q "${SSHO[@]}" "$HERE/tv-app.py" "root@$host:/tmp/" 9>&-
 tv "rm -rf /tmp/tvplay-player"
-scp -q -r -o BatchMode=yes "$HERE/player" "root@$host:/tmp/tvplay-player"
+scp -q -r "${SSHO[@]}" "$HERE/player" "root@$host:/tmp/tvplay-player" 9>&-
 tv ': >/tmp/earcpass.log'
 # The TV is an OLED: keep the screen off for the whole test (launching the player wakes it), and
 # off afterwards (see restore).
-tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; (while :; do f=/tmp/tvplay-ps; luna-send -i luna://com.webos.service.tvpower/power/getPowerState "{}" >$f 2>&1 & p=$!; sleep 1; kill $p 2>/dev/null; if grep -q "\"Active\"" $f; then luna-send -i luna://com.webos.service.tvpower/power/turnOffScreen "{}" >/dev/null 2>&1 & q=$!; sleep 1; kill $q 2>/dev/null; fi; sleep 1; done) >/dev/null 2>&1 </dev/null & echo $! >/tmp/tvplay-screen.pid'
+tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; (p=; trap "kill -9 \$p 2>/dev/null; exit" TERM; while :; do f=/tmp/tvplay-ps; luna-send -i luna://com.webos.service.tvpower/power/getPowerState "{}" >$f 2>&1 & p=$!; sleep 1; kill $p 2>/dev/null; sleep 0.2; kill -9 $p 2>/dev/null; if grep -q "\"Active\"" $f; then luna-send -i luna://com.webos.service.tvpower/power/turnOffScreen "{}" >/dev/null 2>&1 & p=$!; sleep 1; kill $p 2>/dev/null; sleep 0.2; kill -9 $p 2>/dev/null; fi; sleep 1; done) >/dev/null 2>&1 </dev/null & echo $! >/tmp/tvplay-screen.pid'
 screen_guard=1
-sleep 2
+sleep 0.5
 
 rec=
 if [[ -n ${MIC_REC:-} ]]; then
@@ -83,7 +110,7 @@ if [[ -n ${MIC_REC:-} ]]; then
 	timeout $((secs + 40)) ffmpeg -hide_banner -nostats -loglevel error -f alsa -sample_rate 48000 -channels 2 \
 		-i "$mic" -t $((secs + 10)) -c:a pcm_s24le -y "$MIC_REC" &
 	rec=$!
-	sleep 1
+	sleep 0.5
 fi
 sb=
 if [[ -n ${SOUNDBAR:-} ]]; then
@@ -105,14 +132,17 @@ echo "--- sample rate converters during playback:"
 for i in /proc/aaudio/instances/*; do t=$(readlink $i); case $t in *srcbin*) echo "$(basename $i) -> $t: $(ls $i | tr "\n" " ")"; for f in $i/*; do [ -f "$f" ] && echo "    $(basename $f): $(head -c 200 "$f" 2>/dev/null | tr "\n" " ")"; done;; esac; done
 echo "--- media pipeline libraries in use (pid, threads: demuxers, earcpass, LG decoders):"
 for p in $(pidof starfish-media-pipeline); do l=$(grep -oE "libgst[a-z0-9_]*(earc|demux|matroska|isomp4|audiodec)[a-z0-9_]*\.so" /proc/$p/maps | sort -u | tr "\n" " "); [ -n "$l" ] && echo "$p, $(ls /proc/$p/task | wc -l): $l"; done
-echo "--- LG demuxer plugins:"; sh /media/developer/earcpass/lg-demuxers.sh status 2>/dev/null || echo none
+echo "--- LG components:"; sh /media/developer/earcpass/lg-plugins.sh status 2>/dev/null || echo none
 echo "--- audio service connections during playback:"
-f=/tmp/tvplay-umi; luna-send -i luna://com.webos.service.audio/UMI/getStatus "{}" >$f 2>&1 & p=$!; sleep 1.2; kill $p 2>/dev/null; head -c 1500 $f; echo; rm -f $f'
+f=/tmp/tvplay-umi; luna-send -i luna://com.webos.service.audio/UMI/getStatus "{}" >$f 2>&1 & p=$!; sleep 1.2; kill $p 2>/dev/null; sleep 0.2; kill -9 $p 2>/dev/null; head -c 1500 $f; echo; rm -f $f'
 wait "$player" || true
-[[ -n $sb ]] && wait "$sb" || true
-tv 'v=$(amixer -c 0 cget name="Sndout EARC Outputtype" | sed -n "s/.*: values=//p"); echo "eARC after stop: $v"'
-echo "--- the audio service's input codec and eARC output codec (audiooutputd NL_SOUND):"
-tv 'kill $(cat /tmp/tvplay-syslog.pid) 2>/dev/null; grep -a "NL_SOUND\|NL_MEDIA_INFO" /tmp/tvplay-syslog | sed "s/.*\(NL_[A-Z_]*\) /\1 /"' || true
+# the soundbar and the microphone a moment longer (the format after the stop), then no longer
+sleep 2
+[[ -n $sb ]] && { kill "$sb" 2>/dev/null; wait "$sb" || true; }
+[[ -n $rec ]] && kill -INT "$rec" 2>/dev/null
+tv 'v=$(amixer -c 0 cget name="Sndout EARC Outputtype" | sed -n "s/.*: values=//p"); echo "eARC after stop: $v"
+echo "--- the audio service'"'"'s input codec and eARC output codec (audiooutputd NL_SOUND):"
+kill $(cat /tmp/tvplay-syslog.pid) 2>/dev/null; grep -a "NL_SOUND\|NL_MEDIA_INFO" /tmp/tvplay-syslog | sed "s/.*\(NL_[A-Z_]*\) /\1 /"' || true
 if [[ -n ${GAINS:-} ]]; then
 	echo "--- DSP gain modules during playback (TV uptime s, instance, values; 8388608 = 0 dB), changes only:"
 	tv 'kill $(cat /tmp/tvplay-gain.pid) 2>/dev/null; awk "/^clock/ {print; next} {v = \$0; sub(/^[^ ]+ [^ ]+ /, \"\", v); if (last[\$2] != v) {print; last[\$2] = v}}" /tmp/tvplay-gain; rm -f /tmp/tvplay-gain /tmp/tvplay-gain.pid'
@@ -123,12 +153,17 @@ if [[ -n $rec ]]; then
 	wait "$rec" || true
 	# each audio track of the sample as a reference (one that does not decode stays empty)
 	refs=()
-	n=$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$sample" | wc -l)
+	src=$sample
+	for f in "$sample"/index.m3u8 "$sample"/index.mpd; do
+		if [[ -e $f ]]; then src=$f; fi
+	done
+	n=$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$src" | wc -l)
+	cache=$HERE/../build/tv-play-refs   # on disk: they are large
+	mkdir -p "$cache"
 	for ((i = 0; i < n; i++)); do
-		refs+=("$MIC_REC.ref$i.raw")
-		ffmpeg -v error -y -i "$sample" -map "0:a:$i" -ac 6 -ar 48000 -f s16le "${refs[i]}" 2>/dev/null ||
+		refs+=("$cache/$key.$i.raw")
+		[[ -e ${refs[i]} ]] || ffmpeg -v error -y -i "$src" -map "0:a:$i" -ac 6 -ar 48000 -f s16le "${refs[i]}" 2>/dev/null ||
 			: >"${refs[i]}"
 	done
 	echo "--- microphone: $(python3 -I "$HERE/mic.py" "$MIC_REC" "${refs[@]}")"
-	rm -f "${refs[@]}"
 fi
