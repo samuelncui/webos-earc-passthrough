@@ -93,41 +93,42 @@ There is no check of LG's files against the firmware, by decision: the user keep
 
 The mode follows the TV's sound settings, as the TV does for its own formats: sound to the external
 device only, digital output Pass Through and eARC on select the bitstream mode; anything else
-decodes (with Auto the TV re-encodes to Dolby MAT and has no unmixed bitstream mode, with WOW
-Orchestra it mixes). The element reads the settings when it goes to READY and then follows them
-through a settings service subscription: a change away from passthrough switches to decoding at
-the next buffer (new caps, decoder); a change to passthrough waits for the next playback, because
-in the middle of one the link does not reach the receiver (FINDINGS.md). With the input caps it
-also asks the TV which formats the receiver takes (arccontroller `getARCState`, as Kodi does):
-TrueHD needs "TrueHD" in the TV's list (`earcCapability`), DTS also needs DTS-HD or DTS:X in the
-receiver's own list (`advancedEarcCapability`). Bitstream mode falls back to decoding for the rest
-of the playback if eARC has not taken it within 4 s of playback (counted in link data sent, so the
-wait for the playback to start does not count), and at once for DTS the link cannot carry:
+decodes (with Auto the TV re-encodes to Dolby MAT, with WOW Orchestra it mixes). The element reads
+the settings when it goes to READY and then follows them through a settings service subscription;
+a change takes effect at the next buffer, both ways. With the input caps it also asks the TV which
+formats the receiver takes (arccontroller `getARCState`, as Kodi does): TrueHD needs "TrueHD" in
+the TV's list (`earcCapability`), DTS also needs DTS-HD or DTS:X in the receiver's own list
+(`advancedEarcCapability`). DTS the link cannot carry is decoded for the rest of the playback:
 DTS-HD type IV bursts take DTS with its core, 16-bit big-endian, at 48 kHz or a multiple, so not
 DTS Express (a DTS-HD substream without a core), 14-bit or little-endian DTS (DTS CDs) or DTS at
 44.1 kHz. The element decodes once FFmpeg's packer has refused the first 4 frames (a DTS stream it
 takes begins with at most one stray extension frame).
 
 A change of audio track follows the same rule. Between TrueHD and DTS decodebin3 keeps the element
-and sends new caps: a bitstream goes on with the new track. A track LG decodes (AC-3, E-AC3, ...)
-replaces the element, which then puts the sink's `pcm-multi-ch` back as it found it, because LG's
-own passthrough needs it off. An element that comes in after another decoder has fed the sink is
-in the middle of a playback and decodes.
+and sends new caps; a track LG decodes (AC-3, E-AC3, ...) replaces it, and an element that comes
+in after another decoder starts in the mode the settings ask for, as at the start.
 
 ### Keeping LG's pipeline alive
 
 A crash of LG's pipeline can leave the TV playing nothing until a reboot (FINDINGS.md, "Crashes,
 and the TV stuck after them"), so two rules hold throughout:
 
-- LG's sink gets caps only with the first buffer of a mode: the link's caps with the first packed
-  frame, the decoding caps with the first decoded frame (at its real rate). The sink reopens its
-  renderer for each caps event and crashes on a second one before any data.
+- LG's sink gets caps only with a buffer after them: the decoder's caps with its first PCM, FFmpeg's
+  with its first decoded frame (at its real rate). The sink reopens its renderer for each caps
+  event whose format differs and crashed on a second one before any data.
 - The `luna-send` processes the element starts (settings subscription, settings and receiver
   queries) die with the pipeline process (`PR_SET_PDEATHSIG`, set in the child by
   `die_with_parent`; the thread that starts each one lives as long as it does) and inherit none of
   its descriptors (GLib's spawn closes them).
 
-### Bitstream mode
+### Through the TV's decoder
+
+LG's own Dolby formats reach the DSP through a decoder of the kernel's (`/dev/lg/adec0`), which LG's
+`ac3_audiodec` fronts; the kernel routes eARC by the codec that decoder reports, and gives it a
+real pass-through route. The DSP has a MAT decoder, and `src/lgkdec.c` fronts it the way
+`ac3_audiodec` fronts the E-AC3 one (LG's module IPC library: an `appsrc` and two `appsink`s
+connected to the decoder in the DSP graph, FINDINGS.md). The decoder is the one of the sink's slot
+(the sink's `index`; the other slot if it is taken).
 
 1. **Framing.** LG's MKV and MP4 demuxers deliver one TrueHD access unit, or one DTS frame with its
    extension, per buffer; such buffers go to the packer as they are. From the first buffer that is
@@ -135,74 +136,59 @@ and the TV stuck after them"), so two rules hold throughout:
    DTS core frame and its extension in separate packets, and a packet could hold several TrueHD
    access units.
 2. **Packing.** FFmpeg's spdif muxer (big-endian, like Kodi) packs the frames into IEC 61937
-   bursts: MAT for TrueHD, DTS-HD type IV at 768 kHz for DTS, both on an 8-channel 192 kHz link.
+   bursts: MAT for TrueHD, DTS-HD type IV at 768 kHz for DTS, both for an 8-channel 192 kHz link.
    DTS uses the same link because the TV will not mark eARC as DTS; the receiver recognises DTS by
-   its burst headers. Buffers are timestamped from the first packed frame and the link's byte
-   rate.
-3. **Into LG's sink.** The link goes downstream as 8-channel 16-bit PCM at 192 kHz with Kodi's caps
-   (`es=true, codec-str=mat, clock-x4=true, data-*`). With the first buffer after its caps the sink
-   announces its inputs to its renderer; with `pcm-multi-ch` off it also announces the bypass input
-   for these caps, so a probe on the sink's pad turns `pcm-multi-ch` off for that buffer and on again
-   after it (Kodi's sequence; without it the bitstream never reaches the receiver). The sink can set
-   its inputs up again after a flush, with the first buffer it then renders, so the sequence starts
-   over after each flush, and the bypass converter is looked for again: a player resuming at its
-   last position seeks while the sink holds its first buffer, paused, and the next buffer had
-   turned `pcm-multi-ch` on before the sink announced anything (the bitstream played as PCM noise;
-   FINDINGS.md). The sink feeds
-   the link to the renderer's bypass input; in the DSP that runs through a sample rate converter
-   and lip sync to the bypass module, which feeds eARC while eARC is in its TrueHD mode.
-4. **eARC mode.** LG's pipeline reports the codec to the audio service, which sets the eARC
+   its burst headers. Timestamps run from the first packed frame.
+3. **TrueHD.** Each MAT burst's payload is one frame for the decoder, 20 ms apart. The decoder gives
+   10-channel 32-bit PCM and Dolby's object metadata; both go to the sink with the caps and buffer
+   flags `ac3_audiodec` gives its decoder's output (`codec=20`, `acmod`, `dolby`, `atmos`). Its
+   timestamps are all 0, so the PCM is timed from the first frame fed since the start or the last
+   flush, and what it gives between a flush and its flush event is dropped. After a flush it needs
+   its first event again (`lgkdec_feed` sends it).
+4. **DTS.** The decoder is given none of it: under Pass Through the DTS link goes as the
+   pass-through stream (below) with silent PCM in the decoder's format; otherwise FFmpeg decodes it
+   and its 5.1 goes in the decoder's format (its first six channels are FL FR FC LFE SL SR, the
+   order of FFmpeg's slots), at the stream's rate. The kernel sets the decoder's route up only once
+   it has decoded a frame, and routes eARC anew (a resume, a change of the setting) only for a
+   decoder that decodes, so for DTS the decoder decodes frames of TrueHD silence
+   (`src/matsilence.h`, made by `scripts/mat-silence.sh`): one when it is opened or flushed, then
+   one for each 20 ms of DTS sent. Their output is dropped; the first event gives the format.
+5. **Pass-through stream.** Under Pass Through each burst also goes to the sink as the ES (flag
+   0x200000; caps `es=true, codec-str=mat, data-rate=192000`, 8 channels of 16 bit), and the
+   kernel passes it to eARC on the decoder's route. A change of the setting adds or drops those
+   caps fields; the sink keeps its renderer for caps that differ only there, so a new stream id
+   makes it set the renderer up again (once it has had caps from the element).
+6. **eARC mode.** LG's pipeline reports the codec to the audio service, which sets the eARC
    output by it, as the track's mime type without `audio/x-`: `true-hd` for TrueHD and `unknown`
    for DTS in MKV, both taken for PCM. When it sets its mode the element posts an application
    message `media-info` with its input's stream id, `type=0` and `mime-type=audio/x-truehd`; the
-   pipeline (libpf) then takes that mime type for the track and reports `truehd`, for which eARC
-   goes to `2,6,0,0,0` (TrueHD, unmixed), and reports the same when it reconnects its audio at a
-   resume. The DTS link goes as MAT too. The message must carry no `codec-name`, `immersive`,
-   `dual-mono` or `out-channels` field (those send it down another path, where only DTS names
-   count). The streaming thread reads `Sndout EARC Outputtype` as each link buffer goes out, to
-   fall back to decoding if eARC never gets there; LG offers no event for the eARC mode.
-5. **Converter.** The sample rate converter on the bypass path has to pass the link through
-   untouched: 192 kHz, 8 channels, 16 bit in and out (`PCMCVT_SET_ALLFMT` over
-   `/dev/lg/audio_uimc`). The sink creates its renderer's inputs, each with a converter, with the
-   first buffer after its caps; the probe then sets the newest converter created since the caps
-   (Kodi's choice). It must be set before data runs through it: set only once eARC has switched,
-   the receiver gets the link with its extension layers broken (Dolby Audio instead of Atmos, DTS
-   instead of DTS:X). Each switch into TrueHD mode reroutes the output and resets the converter, so
-   after each such switch it is set again, found in the DSP's module graph
-   (`/proc/aaudio/dot_module_connection`: the `srcbin` from which the graph leads to the `bypass`
-   module).
-6. **No noise.** The probe on the sink's pad lets a buffer through only while eARC is in TrueHD
-   mode and the converter is set since its last switch, and silences it otherwise; it sets the
-   converter itself. This is judged as each buffer reaches the sink, not in the element's thread:
-   a queue of about a second lies between them, and a judgement there came too early for the
-   buffers playing at the moment eARC left its mode. After a change of input in bitstream mode it
-   also silences the old input's link still queued, until the new input's caps reach the sink:
-   otherwise, once eARC was back in its mode after LG's own report, the receiver played a quarter
-   second of the old track (heard as a burst on a change from TrueHD to DTS). If eARC is in TrueHD
-   mode but no bypass path shows after a second of link at the sink (the sink had not set up its
-   bypass input, seen once in about fifty starts), the element sends the caps again, at most twice
-   in a row; the sink then sets up its inputs anew (a test build that hid the path until then
-   recovered every time, about 2 s later). Nothing
-   in the TV shows whether the sink really feeds the bypass input: the kernel's routing
-   (`/proc/lgtv-driver/audio/sndout`) and the module graph look the same when it does not
-   (FINDINGS.md); only the sound tells.
+   pipeline (libpf) then takes that mime type for the track and reports `truehd`, and reports the
+   same when it reconnects its audio at a resume. eARC then follows the settings as for LG's own
+   Dolby formats: `2,6,0,0,0` (TrueHD, unmixed) under Pass Through, `2,7,0,0,1` (MAT re-encoded
+   from the mixed PCM) under Auto, stereo PCM under PCM. Decoding while the TV passes through (the
+   receiver does not take the format, `EARCPASS_PASSTHROUGH=0`, DTS the link cannot carry) reports
+   6-channel `audio/x-pcm` instead: for `truehd` eARC stays in its pass-through mode, silent with no
+   pass-through stream; for `pcm` it takes 6-channel PCM (`2,1,6,0,0`). The message must carry no
+   `codec-name`, `immersive`, `dual-mono` or `out-channels` field (those send it down another path,
+   where only DTS names count).
+7. **The sink.** The element leaves the sink's `pcm-multi-ch` off, as LG's decoders have it:
+   turned on while the sink rendered another decoder's stream, the sink hung (FINDINGS.md).
 
-### Decoding mode
-
-Derived from webos-lghd: FFmpeg decodes TrueHD and DTS to the stream's own 5.1 presentation where
-it has one (TrueHD's 6-channel substream, the DTS core without its 6.1/7.1 extension, the first
-channel set of DTS-HD MA; a 6.1 back centre is then in the surrounds rather than dropped) and
-writes 8 x S32LE in the slot order LG's DSP takes (FL FR FC LFE RL RR, then zeros; 7.1 side
-channels of a stream without one fold into the rears at -3 dB). The sink gets `pcm-multi-ch`
-before it opens. The `media-info` message gives `mime-type=audio/x-pcm` with 6 channels, for which
-LG's pipeline reports 6-channel `pcm` (for `true-hd` the audio service picks stereo). With the
-digital output set to PCM the TV sends stereo PCM over eARC (`2,1,0,0,1`) whatever is reported.
+Without the TV's decoder (`EARCPASS_TV_DECODER=0`, or no decoder slot free) FFmpeg decodes, also
+under Pass Through, derived from webos-lghd: TrueHD and DTS to the stream's own 5.1 presentation
+where it has one (TrueHD's 6-channel substream, the DTS core without its 6.1/7.1 extension, the
+first channel set of DTS-HD MA; a 6.1 back centre is then in the surrounds rather than dropped), as
+8 x S32LE in the slot order LG's DSP takes (FL FR FC LFE RL RR, then zeros; 7.1 side channels of
+a stream without one fold into the rears at -3 dB), then folded down to stereo (L = FL + 0.707 FC
++ 0.707 RL, R alike, scaled against clipping) and reported as 2-channel `pcm`: of multichannel PCM
+it gets as plain PCM the TV plays only the front pair.
 
 ## Layout
 
 | Path | |
 |---|---|
 | `src/gstearcpass.c` | the element |
+| `src/lgkdec.c` | a front end to the TV's own audio decoder (`/dev/lg/adec0`, LG's module IPC library) |
 | `scripts/build-lg-plugins.sh` | the copies of LG's GStreamer components: fetches LG's source, patches, builds and checks them |
 | `tv/` | installer, uninstaller, default settings, `lg-plugins.sh` and its boot hook, the registry overlay and its boot hook |
 | `scripts/` | build container steps, packaging, `tv-dev.sh` |
@@ -246,9 +232,14 @@ media apps do and reports what reached the receiver:
   (`OUT_DIGITAL`, default `passThrough`) when they differ, and puts them back afterwards; it keeps
   the screen off during and after the playback (the TV is an OLED; launching the player wakes it).
   It does not set them again when they are already so, as real use does not between playbacks
-  (`TVPLAY_REAPPLY=1` does). One SSH connection serves a run, the sample stays on the TV for the
-  next run, and the soundbar watch and the recording stop with the player: a run takes the
-  playback and about 10 s.
+  (`TVPLAY_REAPPLY=1` does). In a series of runs `TVPLAY_KEEP=1` leaves each run's settings and the
+  shared SSH connection for the next run, and the caller puts the settings back at its end
+  (`tests/suite.py` does): changing a setting between runs costs seconds and changes what is tested
+  (decoded starts went silent less often with the digital output switched before each start).
+  The sample stays on the TV for the next run, and the soundbar watch and the recording stop with
+  the player: a run takes the playback and about 3 s (an 8 s playback about 10.5 s).
+  `TVPLAY_MIC_CHECK=0` leaves the recording's check to the caller (`tests/suite.py` checks all
+  cases' recordings at its end, side by side).
 - It prints the eARC output type during and after playback, the audio service's codec reports
   (`NL_SOUND` lines from the system log) and the plugin log.
 - `SOUNDBAR=host` reads the input format an LG network soundbar reports (`tests/soundbar.py`, LG's
@@ -256,7 +247,12 @@ media apps do and reports what reached the receiver:
   type alone does not give (it says what the TV sent); it does not tell whether the sound is
   right. `SOUNDBAR_VOL=n` sets its volume first, if it differs, and leaves it.
 - `MIC_REC=out.wav` records the room with a microphone next to the speakers (`MIC`, default
-  `plughw:0,0`); `tests/mic.py` then matches every 3 s of it against each audio track of the
+  `plughw:0,0`), or with `MIC=tv` the TV's built-in far-field microphone (card 1 device 0 on the
+  G6, raw two-channel PDM, recorded on the TV in a private mount namespace in case a boot hook
+  keeps it from LG's services with `/dev/null` over its node; a fixed position, a low level that
+  `tests/mic.py` judges against its own noise floor). Recording on the TV is not neutral: with it
+  running, a change of track into decoding after LG's decoder went silent more often (suite case
+  S12's last change 4 of 5 runs, 1 of 4 with the recording started after the change); `tests/mic.py` then matches every 3 s of it against each audio track of the
   sample (cross-correlation), which tells when which track was heard: the check that the sound is
   right. A bitstream played as PCM shows as nothing heard, often with a raised noise floor, while
   the soundbar may still show the right format. It then aligns the recording with the content it
@@ -327,6 +323,11 @@ count as heard on those that stand 20 dB over the noise, at least two (FC and SR
 `tests/tv-clean.sh HOST` removes what the tests leave on the TV (the test player app, the cached
 sample, the helpers' files and processes); run it when a round of tests is done.
 
+`TV_HOST=tv TV_MAC=mac tests/tv-power.sh wake|standby` turns the TV on from standby with
+Wake-on-LAN (with "Turn on via Wi-Fi" or LAN on) and its screen off as soon as SSH answers, or puts
+it back into standby as the remote's power key does (`tvpower/power/powerOff`, reason
+`remoteKey`).
+
 `tests/watch.py --tv HOST --soundbar HOST [--jellyfin URL --jellyfin-token-file FILE
 --jellyfin-user NAME]` follows real playbacks in any app (for example Litefin) until stopped and
 puts on one timeline the soundbar's input format, the plugin log, the audio service's codec reports
@@ -358,9 +359,11 @@ registration of BDAV streams.
 
 ## Diagnostics on the TV
 
-- `/tmp/earcpass.log`: mode, caps, `media-info`, converter and eARC changes of each playback.
+- `/tmp/earcpass.log`: mode, caps, `media-info`, the TV decoder's events and eARC changes of each
+  playback.
 - `/var/log/messages`: `NL_SOUND` lines with the audio service's input codec and eARC output codec.
 - `/tmp/var/log/legacy-log`: the kernel's audio logs (`lgao`, `alsasndout`, `aud_kaimc`).
 - `/proc/aaudio/dot_module_connection` and `/proc/aaudio/instances/`: the DSP's module graph and
-  sample rate converters.
+  sample rate converters. Do not read the graph in a loop during a start or a change of track or
+  setting: it can deadlock the audio driver (FINDINGS.md).
 - Read ALSA controls one at a time (`amixer -c 0 cget name=...`) and write none: see FINDINGS.md.

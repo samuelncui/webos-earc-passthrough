@@ -10,7 +10,8 @@ Installs the player from PLAYER_DIR when the installed copy differs, serves FILE
 localhost (with byte ranges, as a media server does; a directory is an HLS or DASH stream, played
 from its index.m3u8 or index.mpd), launches the player on it, then waits
 SECONDS or follows TVPLAY_STEPS="wait:10,pause:3,play:5,seek:20000,track:1,wait:8" (pause/play
-then wait the given seconds; seek to milliseconds, or switch the audio track, then wait 1 s;
+then wait the given seconds; seek to milliseconds, switch the audio track or set the playback
+speed (rate:2), then wait 1 s;
 digital:auto|pcm|passThrough sets the digital sound output, which takes 1 s).
 TVPLAY_PAUSED=1 only loads the file, as a player does while it buffers; a play step starts it.
 Prints the player's status reports, then closes it.
@@ -19,6 +20,7 @@ import http.server
 import io
 import json
 import os
+import select
 import struct
 import subprocess
 import sys
@@ -43,12 +45,19 @@ TYPES = {"mkv": "video/x-matroska", "mp4": "video/mp4", "mov": "video/quicktime"
 
 
 def call(url, body, wait=1.2):
+    """luna-send -i's first reply, as soon as it comes (at most WAIT s: it runs until killed)"""
     p = subprocess.Popen(["luna-send", "-i", url, json.dumps(body)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    time.sleep(wait)
+    out, end = b"", time.time() + wait
+    while b"\n" not in out and (left := end - time.time()) > 0:
+        if select.select([p.stdout], [], [], left)[0]:
+            chunk = os.read(p.stdout.fileno(), 4096)
+            if not chunk:
+                break
+            out += chunk
     p.kill()
-    out = p.stdout.read().decode(errors="replace").strip().splitlines()
-    return out[0] if out else ""
+    p.wait()
+    return out.decode(errors="replace").strip().split("\n")[0]
 
 
 def icon():
@@ -170,10 +179,17 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 install()
 base = f"http://127.0.0.1:{port}"
 paused = os.environ.get("TVPLAY_PAUSED") == "1"  # load only; TVPLAY_STEPS starts the playback
+def screen_off():
+    """the TV is an OLED: a launch, also one that only passes the player a command, turns the
+    screen on; off again at once (tv-play.sh's guard catches what this misses)"""
+    call("luna://com.webos.service.tvpower/power/turnOffScreen", {}, 0.5)
+
+
 print("launch:", call("luna://com.webos.applicationManager/launch",
                       {"id": app, "params": {"url": f"{base}/{'index' if hls else 'media'}.{ext}", "report": base + "/status",
                                              "paused": paused}})[:120],
       flush=True)
+screen_off()
 for _ in range(100):
     if any(s["event"] == ("loadedmetadata" if paused else "playing") for s in statuses):
         break
@@ -182,6 +198,7 @@ for _ in range(100):
 
 def command(params):
     call("luna://com.webos.applicationManager/launch", {"id": app, "params": params}, 0.8)
+    screen_off()
 
 
 steps = os.environ.get("TVPLAY_STEPS")
@@ -201,11 +218,18 @@ if steps:
         elif what == "track":
             command({"audioTrack": int(arg)})
             time.sleep(1)
+        elif what == "rate":
+            command({"rate": float(arg)})
+            time.sleep(1)
         else:
             time.sleep(float(arg or 0))
 else:
     time.sleep(secs)
+n = len(statuses)
 command({"cmd": "stop"})
-time.sleep(1)
+for _ in range(10):  # the player's report of the stop, at most 1 s
+    if any(s["event"].startswith('command {"cmd":"stop"') for s in statuses[n:]):
+        break
+    time.sleep(0.1)
 print("close:", call("luna://com.webos.applicationManager/closeByAppId", {"id": app})[:120])
 server.shutdown()
