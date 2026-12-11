@@ -4,7 +4,7 @@
      driven by launch parameters (tests/tv-app.py):
        {"url": URL, "report": URL}       load URL and play; POST status JSON to report
                                          ("paused": true: load only)
-       {"cmd": "play" | "pause" | "stop"}, {"seek": SECONDS}, {"audioTrack": INDEX}
+       {"cmd": "play" | "pause" | "stop"}, {"seek": SECONDS}, {"audioTrack": INDEX}, {"rate": SPEED}
      A launch while it runs comes as a webOSRelaunch event. -->
 <html>
 <head>
@@ -54,6 +54,8 @@ function run(p) {
       v.audioTracks[i].enabled = i === p.audioTrack;
   if (p.seek !== undefined)
     v.currentTime = p.seek;
+  if (p.rate !== undefined)
+    v.playbackRate = p.rate;
   if (p.cmd === 'play')
     v.play();
   if (p.cmd === 'pause')

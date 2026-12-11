@@ -7,13 +7,14 @@
 # plugin log. TVPLAY_STEPS="wait:8,pause:3,play:5,seek:20000,wait:6" pauses and seeks; with
 # TVPLAY_PAUSED=1 the file is only loaded until a play step, as while a player buffers.
 # With MIC_REC=out.wav it also records the room with an ALSA capture device MIC (default
-# plughw:0,0) next to the speakers and finds with tests/mic.py when which audio track of SAMPLE
-# was heard (out.json). GAINS=1 also records the DSP's gain modules during the playback. With
+# plughw:0,0) next to the speakers, or with MIC=tv the TV's built-in microphone, and finds with
+# tests/mic.py when which audio track of SAMPLE was heard (out.json). GAINS=1 also records the DSP's gain modules during the playback. With
 # SOUNDBAR=host (an LG network soundbar) it prints the input format the soundbar reports, and
 # with SOUNDBAR_VOL=n it sets that soundbar volume first (and leaves it). A directory as SAMPLE
 # is an HLS or DASH stream (its index.m3u8 or index.mpd and segments).
 #   TV_HOST=tv tests/tv-play.sh SAMPLE.mkv [SECONDS]
-# Restores the sound output and digital output afterwards if it changed them. One SSH connection
+# Restores the sound output and digital output afterwards if it changed them (not with
+# TVPLAY_KEEP=1: a series of runs, whose caller puts them back at its end). One SSH connection
 # serves the whole run, the last sample stays on the TV for the next run, and LG's settings and the
 # soundbar's volume are changed only when they differ: most of a run is the playback itself.
 set -euo pipefail
@@ -40,25 +41,29 @@ p_dig=$(grep -o '"soundOutputDigital":"[^"]*"' <<<"$prev" | cut -d'"' -f4)
 [[ -n $p_out && -n $p_dig ]] || { echo "could not read the sound settings: $prev" >&2; exit 1; }
 screen_guard=
 restore() {
-	# as they are now: a step (digital:...) may have changed them during the playback
+	# as they are now: a step (digital:...) may have changed them during the playback; not after
+	# each run of a series (TVPLAY_KEEP=1): its caller puts them back at its end
 	local now c_out c_dig
-	now=$(luna luna://com.webos.settingsservice/getSystemSettings '{"category":"sound","keys":["soundOutput","soundOutputDigital"]}')
-	c_out=$(grep -o '"soundOutput":"[^"]*"' <<<"$now" | cut -d'"' -f4)
-	c_dig=$(grep -o '"soundOutputDigital":"[^"]*"' <<<"$now" | cut -d'"' -f4)
-	if [[ $c_out != "$p_out" ]]; then
-		luna luna://com.webos.service.apiadapter/audio/changeSoundOutput "{\"output\":\"$p_out\"}" >/dev/null
+	if [[ -z ${TVPLAY_KEEP:-} ]]; then
+		now=$(luna luna://com.webos.settingsservice/getSystemSettings '{"category":"sound","keys":["soundOutput","soundOutputDigital"]}')
+		c_out=$(grep -o '"soundOutput":"[^"]*"' <<<"$now" | cut -d'"' -f4)
+		c_dig=$(grep -o '"soundOutputDigital":"[^"]*"' <<<"$now" | cut -d'"' -f4)
+		if [[ $c_out != "$p_out" ]]; then
+			luna luna://com.webos.service.apiadapter/audio/changeSoundOutput "{\"output\":\"$p_out\"}" >/dev/null
+		fi
+		if [[ $c_dig != "$p_dig" ]]; then
+			luna luna://com.webos.settingsservice/setSystemSettings "{\"category\":\"sound\",\"settings\":{\"soundOutputDigital\":\"$p_dig\"}}" >/dev/null
+		fi
+		[[ $c_out == "$p_out" && $c_dig == "$p_dig" ]] || log "restored $p_out / $p_dig"
 	fi
-	if [[ $c_dig != "$p_dig" ]]; then
-		luna luna://com.webos.settingsservice/setSystemSettings "{\"category\":\"sound\",\"settings\":{\"soundOutputDigital\":\"$p_dig\"}}" >/dev/null
-	fi
-	[[ $c_out == "$p_out" && $c_dig == "$p_dig" ]] || log "restored $p_out / $p_dig"
 	if [[ -n $screen_guard ]]; then
 		tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; rm -f /tmp/tvplay-screen.pid /tmp/tvplay-ps'
 	fi
 	luna luna://com.webos.service.tvpower/power/turnOffScreen '{}' >/dev/null
 	log "screen off"
 	tv 'kill $(cat /tmp/tvplay-syslog.pid 2>/dev/null) 2>/dev/null; rm -rf /tmp/tvplay-player /tmp/tvplay-syslog /tmp/tvplay-syslog.pid /tmp/tv-app.py /tmp/tv-app.ipk' || true
-	ssh "${SSHO[@]}" -O exit "root@$host" 2>/dev/null 9>&- || true
+	# the shared connection stays for the next run of a series (it closes 30 s after its last use)
+	[[ -n ${TVPLAY_KEEP:-} ]] || ssh "${SSHO[@]}" -O exit "root@$host" 2>/dev/null 9>&- || true
 }
 trap restore EXIT
 trap 'exit 130' INT TERM   # stopped from outside: still put the settings back
@@ -100,15 +105,27 @@ scp -q -r "${SSHO[@]}" "$HERE/player" "root@$host:/tmp/tvplay-player" 9>&-
 tv ': >/tmp/earcpass.log'
 # The TV is an OLED: keep the screen off for the whole test (launching the player wakes it), and
 # off afterwards (see restore).
-tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; (p=; trap "kill -9 \$p 2>/dev/null; exit" TERM; while :; do f=/tmp/tvplay-ps; luna-send -i luna://com.webos.service.tvpower/power/getPowerState "{}" >$f 2>&1 & p=$!; sleep 1; kill $p 2>/dev/null; sleep 0.2; kill -9 $p 2>/dev/null; if grep -q "\"Active\"" $f; then luna-send -i luna://com.webos.service.tvpower/power/turnOffScreen "{}" >/dev/null 2>&1 & p=$!; sleep 1; kill $p 2>/dev/null; sleep 0.2; kill -9 $p 2>/dev/null; fi; sleep 1; done) >/dev/null 2>&1 </dev/null & echo $! >/tmp/tvplay-screen.pid'
+tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; (p=; trap "kill -9 \$p 2>/dev/null; exit" TERM; while :; do f=/tmp/tvplay-ps; luna-send -i luna://com.webos.service.tvpower/power/getPowerState "{}" >$f 2>&1 & p=$!; sleep 0.5; kill $p 2>/dev/null; sleep 0.1; kill -9 $p 2>/dev/null; if grep -q "\"Active\"" $f; then luna-send -i luna://com.webos.service.tvpower/power/turnOffScreen "{}" >/dev/null 2>&1 & p=$!; sleep 0.5; kill $p 2>/dev/null; sleep 0.1; kill -9 $p 2>/dev/null; fi; sleep 0.1; done) >/dev/null 2>&1 </dev/null & echo $! >/tmp/tvplay-screen.pid'
 screen_guard=1
-sleep 0.5
+sleep 0.2
 
 rec=
 if [[ -n ${MIC_REC:-} ]]; then
 	echo "mic recording from $(date +%s.%3N)"
-	timeout $((secs + 40)) ffmpeg -hide_banner -nostats -loglevel error -f alsa -sample_rate 48000 -channels 2 \
-		-i "$mic" -t $((secs + 10)) -c:a pcm_s24le -y "$MIC_REC" &
+	if [[ $mic == tv ]]; then
+		# the TV's built-in microphone (card 1 device 0 on the G6). A boot hook may keep it from LG's
+		# services with /dev/null bind-mounted over its node: undone here only in the recording's own
+		# mount namespace.
+		# Its own SSH connection, not the shared one: a recording left in a shared session blocks
+		# on its output and keeps the device busy. Its pid (the same through the execs) stops it
+		# with the playback: the device is free for the next run at once.
+		timeout $((secs + 40)) ssh -n -o BatchMode=yes "root@$host" "echo \$\$ >/tmp/tvplay-mic.pid; exec unshare -m \
+			--propagation private sh -c 'umount /dev/snd/pcmC1D0c 2>/dev/null; exec arecord -q -D hw:1,0 -f S32_LE \
+			-r 48000 -c 2 -d $((secs + 30)) -t wav'" >"$MIC_REC" 9>&- &
+	else
+		timeout $((secs + 40)) ffmpeg -hide_banner -nostats -loglevel error -f alsa -sample_rate 48000 -channels 2 \
+			-i "$mic" -t $((secs + 10)) -c:a pcm_s24le -y "$MIC_REC" &
+	fi
 	rec=$!
 	sleep 0.5
 fi
@@ -128,18 +145,19 @@ tv "TVPLAY_STEPS=${TVPLAY_STEPS:-} TVPLAY_PAUSED=${TVPLAY_PAUSED:-} python3 /tmp
 player=$!
 sleep 8
 tv 'v=$(amixer -c 0 cget name="Sndout EARC Outputtype" | sed -n "s/.*: values=//p"); echo "eARC during playback: $v"
-echo "--- sample rate converters during playback:"
-for i in /proc/aaudio/instances/*; do t=$(readlink $i); case $t in *srcbin*) echo "$(basename $i) -> $t: $(ls $i | tr "\n" " ")"; for f in $i/*; do [ -f "$f" ] && echo "    $(basename $f): $(head -c 200 "$f" 2>/dev/null | tr "\n" " ")"; done;; esac; done
 echo "--- media pipeline libraries in use (pid, threads: demuxers, earcpass, LG decoders):"
 for p in $(pidof starfish-media-pipeline); do l=$(grep -oE "libgst[a-z0-9_]*(earc|demux|matroska|isomp4|audiodec)[a-z0-9_]*\.so" /proc/$p/maps | sort -u | tr "\n" " "); [ -n "$l" ] && echo "$p, $(ls /proc/$p/task | wc -l): $l"; done
 echo "--- LG components:"; sh /media/developer/earcpass/lg-plugins.sh status 2>/dev/null || echo none
 echo "--- audio service connections during playback:"
 f=/tmp/tvplay-umi; luna-send -i luna://com.webos.service.audio/UMI/getStatus "{}" >$f 2>&1 & p=$!; sleep 1.2; kill $p 2>/dev/null; sleep 0.2; kill -9 $p 2>/dev/null; head -c 1500 $f; echo; rm -f $f'
 wait "$player" || true
-# the soundbar and the microphone a moment longer (the format after the stop), then no longer
-sleep 2
+# the microphone a moment longer (the room after the stop), then no longer
+[[ -n $rec ]] && sleep 1
 [[ -n $sb ]] && { kill "$sb" 2>/dev/null; wait "$sb" || true; }
-[[ -n $rec ]] && kill -INT "$rec" 2>/dev/null
+if [[ -n $rec ]]; then
+	[[ $mic == tv ]] && tv 'p=$(cat /tmp/tvplay-mic.pid 2>/dev/null); [ -n "$p" ] && { kill -INT $p; sleep 0.5; kill -9 $p; } 2>/dev/null; rm -f /tmp/tvplay-mic.pid'
+	kill -INT "$rec" 2>/dev/null || true   # (gone already when the TV's recording ended)
+fi
 tv 'v=$(amixer -c 0 cget name="Sndout EARC Outputtype" | sed -n "s/.*: values=//p"); echo "eARC after stop: $v"
 echo "--- the audio service'"'"'s input codec and eARC output codec (audiooutputd NL_SOUND):"
 kill $(cat /tmp/tvplay-syslog.pid) 2>/dev/null; grep -a "NL_SOUND\|NL_MEDIA_INFO" /tmp/tvplay-syslog | sed "s/.*\(NL_[A-Z_]*\) /\1 /"' || true
@@ -151,6 +169,9 @@ echo "--- /tmp/earcpass.log"
 tv 'cat /tmp/earcpass.log'
 if [[ -n $rec ]]; then
 	wait "$rec" || true
+fi
+# TVPLAY_MIC_CHECK=0: the caller checks the recording itself (tests/suite.py, with the phases)
+if [[ -n $rec && ${TVPLAY_MIC_CHECK:-1} != 0 ]]; then
 	# each audio track of the sample as a reference (one that does not decode stays empty)
 	refs=()
 	src=$sample
