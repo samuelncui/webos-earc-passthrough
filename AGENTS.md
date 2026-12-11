@@ -2,6 +2,13 @@
 
 The test TV is the owner's LG OLED65G6PSA (an OLED) with an LG S80TR soundbar.
 
+- The local test environment (addresses, the TV's MAC, which microphone, how the TV is woken and
+  put back into standby, the owner's other projects on the TV) is in `.local/` (ignored by Git):
+  read `.local/README.md` and `set -a; . .local/env; set +a` before TV work. Put such details
+  there, never in tracked files.
+- The TV may be woken remotely for tests (`tests/tv-power.sh wake`, the owner said so on
+  2026-12-10); put it back into standby afterwards (`tests/tv-power.sh standby`) when it was in
+  standby before.
 - Keep the TV screen off at all times, also outside tests: OLED panels burn in. After anything that
   can wake it (launching an app, a test playback, an install), check the power state and turn the
   screen off again (`luna://com.webos.service.tvpower/power/turnOffScreen`). Turn it on only when
@@ -14,8 +21,8 @@ The test TV is the owner's LG OLED65G6PSA (an OLED) with an LG S80TR soundbar.
 - Rebooting the TV is allowed when testing needs it (the owner said so, 2026-12-07), for example
   when its media service no longer plays anything; find out why it got there before going on, and
   turn the screen off as soon as SSH answers after the boot.
-- Soundbar volume for tests: 1 without the microphone, 5 with it (the owner said so, 2026-12-08).
-  Leave it as it is afterwards; the owner sets it back.
+- Soundbar volume for tests: 1 without a microphone, 5 with one, the TV's own included (the owner
+  said so, 2026-12-08). Leave it as it is afterwards; the owner sets it back.
 - The soundbar stays in its Standard sound mode (not AI Sound Pro, which adapts to the content and
   makes recordings of the same playback differ), the owner said so on 2026-12-09; set it so if it is
   not.

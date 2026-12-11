@@ -7,9 +7,11 @@ transcode them.
 
 - With an eARC soundbar or receiver and the TV set to pass audio through, the original bitstream
   goes to it: it shows Dolby Atmos, DTS:X or DTS and decodes the sound itself.
-- With any other sound setting (TV speakers, WOW Orchestra, digital output Auto or PCM), or a
-  receiver that does not take the format, the TV plays these tracks as multichannel PCM (5.1).
-  Atmos heights and DTS:X objects are lost then.
+- With any other sound setting (TV speakers, WOW Orchestra, digital output Auto or PCM) the TV
+  decodes them as it decodes its own Dolby formats: with Auto it sends the soundbar Dolby MAT
+  (shown as Dolby Atmos for a TrueHD Atmos track, else Dolby Audio, also for DTS), 5.1 at most for
+  DTS; with PCM, stereo. DTS:X objects are lost then. With a receiver that does not take the
+  format, the TV sends it 5.1 PCM.
 
 Playback controls, A/V sync, pause and seek work as usual. The plugin replaces
 [webos-lghd](https://github.com/File48/webos-lghd), which only decodes.
@@ -53,28 +55,26 @@ On the TV, in the sound settings:
 - **Sound Out**: the eARC soundbar or receiver only (not together with the TV speakers).
 - **Digital Sound Output**: **Pass Through**. This is LG's default after every boot, and the TV's
   own Dolby formats (Dolby Digital, Dolby Digital Plus) pass through with it as well. With Auto the
-  TV converts Dolby audio to Dolby MAT itself, so the plugin decodes TrueHD and DTS to PCM instead.
+  TV decodes and converts to Dolby MAT itself, TrueHD and DTS included.
 - **eARC Support**: on.
 
 In the app, let TrueHD and DTS play directly. In Litefin, set TrueHD and DTS to enabled.
 
-If you change the sound settings during a playback, a change away from passthrough takes effect
-at once (the plugin decodes); a change to passthrough takes effect with the next playback. The
-same goes for a change of audio track: from one TrueHD or DTS track to another the bitstream goes
-on, but a change to TrueHD or DTS from a track the TV plays itself (AC-3, E-AC3, AAC, ...) is
-decoded until the next playback.
+A change of the sound settings or of the audio track during a playback takes effect at once, both
+ways: to and from passthrough, and between TrueHD or DTS and the tracks the TV plays itself (AC-3,
+E-AC3, AAC, ...).
 
 ## What to expect
 
 - The soundbar takes one to three seconds to show Dolby Atmos or DTS at the start, and about a
   second after a pause or seek.
-- Decoded (PCM) sound can come out noticeably quieter at times, for example after a second
-  change of audio track or a change from passthrough to decoding during a playback; the TV's own
-  Dolby Audio does the same, Dolby Atmos and DTS bitstreams do not. The soundbar's sound mode is
-  not the cause (seen with it fixed at Standard); what is, is not known.
-- One sequence of audio-track changes during a playback leaves the sound silent: TrueHD from the
-  start, then E-AC3, then DTS, then TrueHD again; start the playback again. The other sequences
-  tested (for example TrueHD, DTS, E-AC3, TrueHD) play.
+- Decoded sound can come out noticeably quieter at times, for example after a second change of
+  audio track; the TV's own Dolby Audio does the same, Dolby Atmos and DTS bitstreams do not. The
+  soundbar's sound mode is not the cause (seen with it fixed at Standard); what is, is not known.
+- After a seek, the sound runs about 0.3 s behind the playback position for a moment, as with the
+  TV's own Dolby formats.
+- At a playback speed other than normal there is no sound, as with the TV's own formats; it comes
+  back at normal speed.
 - Supported: TrueHD and DTS in MKV, MP4/MOV, TS and Blu-ray M2TS (also the disc's secondary audio
   tracks, such as commentaries), and in HLS and DASH streams; DTS also in AVI, VOB/MPG, WAV (DTS
   CDs too), ASF and bare `.dts` files.
@@ -91,6 +91,9 @@ decoded until the next playback.
 - `EARCPASS_PASSTHROUGH=0`: always decode to PCM, whatever the sound settings.
 - `EARCPASS_SWAP_CLFE=1`: swap centre and LFE in decoded PCM, for models that mix them up (not
   needed on the G6).
+- `EARCPASS_TV_DECODER=0`: do not use the TV's own decoder: no passthrough, the plugin decodes to
+  stereo PCM. For TVs where the plugin's log (`/tmp/earcpass.log`)
+  shows the TV's decoder cannot be had.
 
 ## Troubleshooting
 

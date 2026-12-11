@@ -29,8 +29,9 @@ tests/suite.py names them):
 - where a group is heard, the pilot's frequency (PILOT_WIN s window, zero-padded FFT, parabolic
   interpolation) gives the position; d = position - recording time; a stretch is a span of one
   group with d within +-SAME s; a gap in the group's sound ends a stretch when it holds an event,
-  or when the stretch was playing at an event less than EVENT_LAG s before it (a change of the
-  setting: the soundbar locks again), else it is a dropout;
+  when the stretch was playing at an event less than EVENT_LAG s before it, or when it comes less
+  than EVENT_LAG s after a change of the setting (the soundbar locks again, at times more than
+  once while the TV switches its output), else it is a dropout;
 - dropout: in a stretch, from AFTER_START s after it began, DROP_MIN carriers (or all usable
   ones) DROP dB or more below their steady level for DROP_LEN s or more;
 - extra sound: a group heard where its phase does not expect it (the group before an event may
@@ -86,7 +87,8 @@ CODECS = {"truehd": ["truehd"], "dca": ["dca", "-b:a:{i}", "1509k"], "eac3": ["e
 CLIPS = {"tone-truehd.mkv": [("A", "truehd")],
          "tone-dts.mkv": [("B", "dca")],
          "tone-multi.mkv": [("A", "truehd"), ("C", "eac3"), ("B", "dca")],
-         "tone-pcm.mkv": [("C", "pcm")]}  # LG's own path: the baseline for room and microphone
+         "tone-pcm.mkv": [("C", "pcm")],  # LG's own path: the baseline for room and microphone
+         "tone-eac3.mkv": [("C", "eac3")]}  # LG's own decoder: the baseline for its timing
 
 WIN, HOP = 0.04, 0.01  # s: carrier window (Hann) and frame step
 FLOOR_S = 1.0  # s: the recording's first second, before the player starts
@@ -285,11 +287,15 @@ def analyse(path, groups, tracks, lfe, use_pilot, events, phases):
         win = np.lib.stride_tricks.sliding_window_view(np.pad(d, 2, constant_values=np.nan), 5)
         d = np.where(anyh, nanmedian(win, axis=1), np.nan)  # one stray reading does not split a stretch
 
+    relock = [e for e, (kind, _) in zip(events, phases or []) if kind == "digital"]
+
     def splits(t0, t_last, t_next):
-        """a gap in a group's sound ends its stretch when an event lies in it, or when the sound
-        (since t0) was playing at an event less than EVENT_LAG before: the change it made (a
-        change of the setting lets the soundbar lock again); else it is a dropout"""
-        return any(t_last < e < t_next or t0 < e <= t_last < e + EVENT_LAG for e in events)
+        """a gap in a group's sound ends its stretch when an event lies in it, when the sound
+        (since t0) was playing at an event less than EVENT_LAG before (the change it made), or
+        less than EVENT_LAG after a change of the setting (the soundbar locks again, at times
+        more than once); else it is a dropout"""
+        return any(t_last < e < t_next or t0 < e <= t_last < e + EVENT_LAG for e in events) or \
+            any(e <= t_last < e + EVENT_LAG for e in relock)
 
     edge_n = int(round(PILOT_WIN / 2 / HOP))
     stretches = []

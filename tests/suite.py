@@ -16,6 +16,7 @@ or fail. Needs numpy and scipy (tests/mic.py)
 and ffprobe. Samples: see DEVELOPMENT.md (Testing on a TV); the names are in CASES below.
 """
 import argparse
+import concurrent.futures
 import datetime
 import json
 import os
@@ -153,6 +154,8 @@ CASES = [
     ("S14", "earcpass", "A", "tone-multi.mkv", "切换音轨（测试信号）", MULTI, False, 30),
     ("S15", "earcpass", "P", "tone-truehd.mkv", "播放中改数字输出（测试信号）", "wait:7,digital:auto,wait:8", False, 20),
     ("S16", "earcpass", "P", "tone-dts.mkv", "播放中改数字输出（测试信号）", "wait:7,digital:auto,wait:8", False, 20),
+    ("S17", "earcpass", "P", "tone-eac3.mkv", "暂停 / 继续 / 跳转（测试信号，对照：电视自己的 E-AC3）", STEPS, False, 30),
+    ("S18", "earcpass", "A", "tone-eac3.mkv", "暂停 / 继续 / 跳转（测试信号，对照：电视自己的 E-AC3）", STEPS, False, 30),
 ]
 DECODED = ("DTS Express", "DTS CD")  # DTS the link cannot carry: decoded in every setting
 OURS = ("truehd", "dts")
@@ -160,6 +163,7 @@ PHASE_NAMES = {"load": "加载中（未播放）", "start": "开始", "pause": "
                "digital": "改数字输出"}
 QUIET = -33.0  # dB, a track's band-passed mix: below it the source itself is (nearly) silent
 SETTLE = {"load": 0.5, "start": 3.0, "track": 3.0, "digital": 3.0, "resume": 2.0, "seek": 2.0, "pause": 0.5}
+STEP_EARLY = 0.3  # s: a dropout beginning this soon before a step belongs to the step
 HEARD_WITHIN = 4.0  # s: a phase that expects sound has the content heard this soon after its start
 # test-signal clips (tests/tone.py): heard this soon per phase; the first position heard after a
 # start is the time since it minus 0 to 1 s; after a seek, the target plus the time since, +-0.3 s;
@@ -167,6 +171,10 @@ HEARD_WITHIN = 4.0  # s: a phase that expects sound has the content heard this s
 # setting, +-0.2 s; the old position stops within 0.5 s of a seek
 TONE_HEARD = {"start": 4.0, "resume": 2.0, "seek": 3.0, "track": 4.0, "digital": 3.0}
 TONE_LAG, TONE_POS, TONE_D, TONE_OLD = (0.0, 1.0), 0.3, 0.2, 0.5
+# s: after a seek, sound through a decoder of the TV's comes later than the position: 0.32-0.42 s
+# for LG's own E-AC3 (S17, S18) and for TrueHD through its MAT decoder, about 0.15 s otherwise
+# (2026-12-11)
+SEEK_LAG_TVDEC = 0.25
 # synthetic test vectors, reported but not counted: dts9624.mkv loops 6 full-scale noise frames
 SYNTHETIC = ("dts9624.mkv",)
 # played only when named with --only: the synthetic vector (the soundbar plays it as clicks) and
@@ -304,14 +312,20 @@ def container(sample):
 
 # ---- running ----
 
+def ssh_opts(host):
+    """the connection tests/tv-play.sh shares: one SSH session per run instead of one per command"""
+    return ["-o", "BatchMode=yes", "-o", "ControlMaster=auto", "-o", f"ControlPath=/tmp/tv-play-ssh-{host}",
+            "-o", "ControlPersist=30"]
+
+
 def tv(host, cmd, timeout=30):
-    return subprocess.run(["ssh", "-o", "BatchMode=yes", f"root@{host}", cmd], capture_output=True,
+    return subprocess.run(["ssh", *ssh_opts(host), f"root@{host}", cmd], capture_output=True,
                           text=True, timeout=timeout).stdout
 
 
 def clock_offset(host):
     """the TV's clock minus ours, from the shortest of 5 round trips to a waiting python"""
-    p = subprocess.Popen(["ssh", "-o", "BatchMode=yes", f"root@{host}",
+    p = subprocess.Popen(["ssh", *ssh_opts(host), f"root@{host}",
                           "python3 -u -c \"import sys,time\nfor l in iter(sys.stdin.readline, ''): "
                           "print(repr(time.time()), flush=True)\""],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -327,6 +341,33 @@ def clock_offset(host):
     p.stdin.close()
     p.wait()
     return best[1], best[0]
+
+
+LUNA = ("f=/tmp/suite.$$; luna-send -i '{url}' '{body}' >$f 2>&1 & p=$!; i=0; "
+        "while [ ! -s $f ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i + 1)); done; sleep 0.05; "
+        "kill $p 2>/dev/null; sleep 0.1; kill -9 $p 2>/dev/null; head -c 400 $f; rm -f $f")
+
+
+def luna(host, url, body):
+    """luna-send -i's first reply (at most 2 s), as tests/tv-play.sh does"""
+    return tv(host, LUNA.format(url=url, body=json.dumps(body)))
+
+
+def sound_settings(host):
+    r = luna(host, "luna://com.webos.settingsservice/getSystemSettings",
+             {"category": "sound", "keys": ["soundOutput", "soundOutputDigital"]})
+    o, d = re.search(r'"soundOutput":"([^"]*)"', r), re.search(r'"soundOutputDigital":"([^"]*)"', r)
+    return (o[1] if o else None, d[1] if d else None)
+
+
+def put_back(host, before):
+    """the sound settings as they were before the cases (tests/tv-play.sh leaves each case's)"""
+    now = sound_settings(host)
+    if before[0] and now[0] != before[0]:
+        luna(host, "luna://com.webos.service.apiadapter/audio/changeSoundOutput", {"output": before[0]})
+    if before[1] and now[1] != before[1]:
+        luna(host, "luna://com.webos.settingsservice/setSystemSettings",
+             {"category": "sound", "settings": {"soundOutputDigital": before[1]}})
 
 
 CRASHES = "ls -l /var/spool/faultmanager/crash/ 2>/dev/null; cat /tmp/crash_component 2>/dev/null"
@@ -346,7 +387,8 @@ def run_case(case, args, out):
             "tv_tz": tv(args.tv, "date +%z").strip()}
     env = dict(os.environ, TV_HOST=args.tv, SOUNDBAR=args.soundbar, OUT="external_arc",
                OUT_DIGITAL=digital, TVPLAY_STEPS=steps, TVPLAY_PAUSED="1" if load else "",
-               MIC=args.mic, MIC_REC=str(out / f"{cid}.wav") if args.mic else "")
+               MIC=args.mic, MIC_REC=str(out / f"{cid}.wav") if args.mic else "",
+               TVPLAY_KEEP="1", TVPLAY_MIC_CHECK="0")  # settings put back at the end; mic checked below
     env.pop("SOUNDBAR_VOL", None)
     if off:
         tv(args.tv, f"sed -i 's/^EARCPASS_PASSTHROUGH=1$/EARCPASS_PASSTHROUGH=0/' {conf}")
@@ -355,6 +397,10 @@ def run_case(case, args, out):
         with open(out / f"{cid}.log", "w") as log:
             subprocess.run([str(HERE / "tv-play.sh"), str(Path(args.samples) / sample), str(secs)],
                            stdout=log, stderr=subprocess.STDOUT, env=env, timeout=secs + 300)
+    except subprocess.TimeoutExpired:
+        with open(out / f"{cid}.log", "a") as log:
+            log.write("\n--- tv-play.sh did not finish in time\n")
+        return {"stuck": True}
     finally:
         if off:
             tv(args.tv, f"sed -i 's/^EARCPASS_PASSTHROUGH=0$/EARCPASS_PASSTHROUGH=1/' {conf}")
@@ -418,6 +464,8 @@ def parse(out, cid):
             r["plugin"].append((t, msg))
             if mm := re.match(r"(bitstream|decoding) mode \((.*)\)", msg):
                 r["modes"].append((t, mm[1], mm[2]))
+            elif msg.startswith("TV decoder: slot"):
+                r["tvdec"] = True
             elif mm := re.match(r"eARC output type (.*)", msg):
                 r["earc"].append((t, mm[1]))
             elif mm := re.match(r"earcpass \S+: input (.*)", msg):
@@ -460,7 +508,10 @@ def mic_events(out, cid, r, ph, path, n):
 
 # ---- expectations and checks ----
 
-def expected_format(mode, track, setting):
+def expected_format(mode, track, setting, tvdec=False):
+    if mode == "decoding" and tvdec and setting == "A":
+        # decoded on the TV decoder's route (the settings decode): the TV's Dolby output (MAT)
+        return "DOLBY ATMOS" if track["codec"] == "truehd" and track["atmos"] else "DOLBY AUDIO"
     if mode == "bitstream":  # TrueHD without Atmos shows DOLBY AUDIO (build/probe/sig/1.log)
         return "DTS:X" if track["label"] == "DTS:X" else "DTS AUDIO" if track["codec"] == "dts" \
             else "DOLBY ATMOS" if track["atmos"] else "DOLBY AUDIO"
@@ -512,19 +563,31 @@ def phases_of(case, tracks, r):
             cur = int(arg)
             ours = tracks[cur]["codec"] in OURS
             keep = mode == "bitstream" and tracks[cur]["label"] not in DECODED
+            # through the TV's decoder the bitstream starts in the middle of a playback too
+            keep = keep or (r.get("tvdec") and ours and tracks[cur]["label"] not in DECODED
+                            and eff == "P")
             mode = ("bitstream" if keep else "decoding") if ours else "lg"
             ph.append({"kind": "track", "t": t, "mode": mode, "track": cur, "setting": eff})
         elif what == "digital":
             eff = {"passThrough": "P", "auto": "A", "pcm": "C"}[arg]
             if mode == "bitstream" and eff != "P":
                 mode = "decoding"
+            # through the TV's decoder it goes back to passthrough in the middle of a playback
+            elif mode == "decoding" and eff == "P" and r.get("tvdec") and \
+                    tracks[cur]["label"] not in DECODED:
+                mode = "bitstream"
             ph.append({"kind": "digital", "t": t, "mode": mode, "track": cur, "setting": eff,
                        "arg": arg})
     for i, p in enumerate(ph):
         p["end"] = ph[i + 1]["t"] if i + 1 < len(ph) else end
-        p["expect_fmt"] = None if p["kind"] in ("pause", "load") else expected_format(p["mode"], tracks[p["track"]],
-                                                                            p["setting"])
+        # D decodes as under Auto, with the TV's settings on Pass Through
+        p["expect_fmt"] = None if p["kind"] in ("pause", "load") else expected_format(
+            p["mode"], tracks[p["track"]], "D" if setting == "D" else p["setting"], r.get("tvdec", False))
         p["expect_heard"] = not (p["kind"] in ("pause", "load") or p["mode"] == "none")
+        # through a decoder of the TV's (LG's own Dolby formats, TrueHD through its MAT decoder)
+        c = tracks[p["track"]]["codec"]
+        p["tvdecoder"] = (p["mode"] == "lg" and c in ("eac3", "ac3")) or \
+            (bool(r.get("tvdec")) and c in OURS and p["mode"] in ("bitstream", "decoding"))
     return ph
 
 
@@ -579,9 +642,12 @@ def mic_in(r, p, labels, levels, stream):
     t0, t1 = p["t"] - r["mic_from"], p["end"] - r["mic_from"]
     ev = [e for e in m.get("events", []) if abs(e["t"] - t0) < 0.01]
     drop_from = t0 if "tone" in m else t0 + settle
+    # a dropout that begins just before the next step's logged time is that step's (the logged
+    # time and the recording's are aligned to a few tens of ms; a change of setting or a seek
+    # makes the soundbar lock again)
     found = {"extra": [round(x["t"] - t0, 1) for x in m.get("extra", []) if t0 <= x["t"] < t1],
              "drops": [round(x["t"] - t0, 1) for x in m.get("dropouts", [])
-                       if x["t"] < t1 and x["t"] + x["len"] > drop_from],
+                       if x["t"] < t1 - STEP_EARLY and x["t"] + x["len"] > drop_from],
              "after": None if not ev else float("inf") if ev[0]["heard"] is None else ev[0]["heard"] - t0,
              "tone": ev[0] if ev and "tone" in m else None,
              "levels": [x["diff"] for x in m.get("levels", []) if not x.get("ok", True) and t0 <= x["t"] < t1]}
@@ -645,7 +711,7 @@ def tone_fails(ph, i, m, mic_from):
         if not p["to"] <= e["pos"] <= p["to"] + since + 0.5:
             out.append(f"开始后 {since:.2f} s 听到位置 {e['pos']:.2f} s，应在 {p['to']:.1f}–{p['to'] + since + 0.5:.1f} s")
     elif p["kind"] == "seek":
-        want = p["to"] + since
+        want = p["to"] + since - (SEEK_LAG_TVDEC if p.get("tvdecoder") else 0.0)
         if abs(e["pos"] - want) > TONE_POS:
             out.append(f"跳转后 {since:.2f} s 听到位置 {e['pos']:.2f} s，应为 {want:.2f} ± {TONE_POS} s")
         if prev.get("until") is not None and prev["until"] > TONE_OLD:
@@ -731,7 +797,12 @@ def evaluate(case, r, tracks, labels, levels, same, mic, ph):
         v = e.split(",")
         if ph[0]["mode"] == "bitstream" and e != "2,6,0,0,0":
             fails.append(f"eARC 输出类型 {e}，应为 2,6,0,0,0")
-        if ph[0]["mode"] == "decoding" and setting != "C" and not (len(v) > 2 and v[1] == "1" and int(v[2]) >= 6):
+        tvdec = r.get("tvdec")
+        if ph[0]["mode"] == "decoding" and tvdec and setting == "A":
+            if e != "2,7,0,0,1":
+                fails.append(f"eARC 输出类型 {e}，应为 2,7,0,0,1（电视解码后编成 MAT）")
+        elif ph[0]["mode"] == "decoding" and setting != "C" \
+                and not (len(v) > 2 and v[1] == "1" and int(v[2]) >= 6):
             fails.append(f"eARC 输出类型 {e}，应为多声道 PCM（2,1,6+,…）")
     return ph, fails, busy
 
@@ -894,6 +965,29 @@ def report(plugin, results, env, path):
     Path(path).write_text("\n".join(L) + "\n")
 
 
+def run_cases(cases, args, out):
+    for c in cases:
+        print(f"{time.strftime('%H:%M:%S')} {c[0]} {c[3]} {c[4]}", flush=True)
+        r = run_case(c, args, out)
+        if r.get("stuck"):
+            # seen when LG's audio driver deadlocked: every audio control blocks (FINDINGS.md)
+            print(f"{c[0]}: the playback did not finish; stopping. Check the TV (a process "
+                  "stuck in the kernel: restart it) and run the remaining cases with --only.",
+                  flush=True)
+            break
+        if r.get("crash"):
+            # after a crash LG's media service may play nothing until a reboot (FINDINGS.md):
+            # later cases would not show the plugin's behaviour
+            print(f"{c[0]}: LG recorded a crash; stopping. Check that the TV still plays "
+                  "(restart it if not) and run the remaining cases with --only.", flush=True)
+            break
+    else:
+        time.sleep(5)  # a record of the last case can take a few seconds to be written
+        if tv(args.tv, CRASHES) != crashes_seen:
+            print("LG recorded a crash after the last case: check /var/spool/faultmanager/crash/",
+                  flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tv", required=True)
@@ -912,19 +1006,11 @@ def main():
     if not args.report_only:
         subprocess.run([sys.executable, "-I", str(HERE / "soundbar.py"), args.soundbar, "--volume",
                         str(args.volume)], check=True, stdout=subprocess.DEVNULL)
-        for c in cases:
-            print(f"{time.strftime('%H:%M:%S')} {c[0]} {c[3]} {c[4]}", flush=True)
-            if run_case(c, args, out).get("crash"):
-                # after a crash LG's media service may play nothing until a reboot (FINDINGS.md):
-                # later cases would not show the plugin's behaviour
-                print(f"{c[0]}: LG recorded a crash; stopping. Check that the TV still plays "
-                      "(restart it if not) and run the remaining cases with --only.", flush=True)
-                break
-        else:
-            time.sleep(5)  # a record of the last case can take a few seconds to be written
-            if tv(args.tv, CRASHES) != crashes_seen:
-                print("LG recorded a crash after the last case: check /var/spool/faultmanager/crash/",
-                      flush=True)
+        before = sound_settings(args.tv)
+        try:
+            run_cases(cases, args, out)
+        finally:
+            put_back(args.tv, before)
         info = tv(args.tv, "sha256sum /media/developer/earcpass/plugins/*.so; f=/tmp/si.$$; "
                   "luna-send -i luna://com.webos.service.tv.systemproperty/getSystemInfo "
                   "'{\"keys\":[\"modelName\",\"firmwareVersion\",\"sdkVersion\"]}' >$f 2>&1 & p=$!; "
@@ -937,19 +1023,29 @@ def main():
     fw = re.search(r'"firmwareVersion":"([^"]*)"', envj["info"])
     sdk = re.search(r'"sdkVersion":"([^"]*)"', envj["info"])
     env = {"date": envj["date"], "volume": envj["volume"],
-           "mic": envj["mic"] or "无",
+           "mic": {"tv": "电视内置麦克风（WoV PDM Mic）"}.get(envj["mic"]) or envj["mic"] or "无",
            "tv": f"LG {model[1] if model else '?'}，固件 {fw[1] if fw else '?'}，webOS SDK {sdk[1] if sdk else '?'}",
            "plugins": "；".join(f"{n} sha256 {h[:12]}…" for h, n in shas)}
-    results = []
+    cases = []
     for c in CASES:
         if not (out / f"{c[0]}.meta.json").exists():  # not run, or still running
             continue
-        tracks, labels = tracks_of(Path(args.samples) / c[3])
-        levels = source_levels(Path(args.samples) / c[3], out)
-        same = same_content(Path(args.samples) / c[3], out, len(labels))
+        path = Path(args.samples) / c[3]
+        tracks, labels = tracks_of(path)
+        levels = source_levels(path, out)
+        same = same_content(path, out, len(labels))
         r = parse(out, c[0])
         ph = phases_of(c, tracks, r)
-        mic_events(out, c[0], r, ph, Path(args.samples) / c[3], len(labels))
+        if not path.name.startswith("tone-"):
+            refs_of(path, len(labels))  # made here, once: the checks below run side by side
+        cases.append((c, path, tracks, labels, levels, same, r, ph))
+    # the microphone checks (seconds each) of all cases at once
+    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+        for f in [pool.submit(mic_events, out, c[0], r, ph, path, len(labels))
+                  for c, path, tracks, labels, levels, same, r, ph in cases]:
+            f.result()
+    results = []
+    for c, path, tracks, labels, levels, same, r, ph in cases:
         ph, fails, busy = evaluate(c, r, tracks, labels, levels, same, bool(envj["mic"]), ph)
         twins = sorted({" 与 ".join(sorted({labels[j] for j in range(len(labels)) if same[i][j]}))
                         for i in range(len(labels)) if len({labels[j] for j in range(len(labels)) if same[i][j]}) > 1})

@@ -173,21 +173,182 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
   dB quieter in some runs and louder in others (full suite runs of 2026-12-09), and a 5.1 tone
   clip decoded from the start came 6 dB quieter in one start of 18 and in all three variants of
   one round.
-- Decoded PCM sometimes stays silent for the whole playback: in 2 of 28 starts of a 5.1 tone clip
-  with the digital output Auto (with the test build above that starts the settings and receiver
-  queries together; not yet compared without it), and in suite case S13 every time, the old
-  element's included: TrueHD (bitstream at the start), E-AC3, DTS (decoded), back to TrueHD
-  (decoded) is silent from that last change on. At it LG's pipeline first reports the codec it
-  noted for that track at the start (`truehd`; eARC `2,7,0,0,1`), then the element's `pcm`. The DSP gets the data (its rate-sync module passes every unit), the module
-  graph, every DSP module's properties and the kernel's routing are as in a normal start, but the
-  eARC output never switches to the 5.1 layout: in every audible start the kernel logs
-  `_cb_output_status ... ARC pcm 8 ch 7 acmod` 0.34–0.57 s after the sink's first event, in the
-  silent ones it stays at `8 ch 2 acmod`. The order and spacing of the routing updates and the
-  sink's first event do not tell the two apart. Reporting the codec again once the sink had its renderer did
-  not help, and nothing the element can do in the sink's thread restarts the renderer while
-  decoding: new caps (also with `restart=true`) and turning `pcm-multi-ch` off and on again left
-  the sink without a new first event and the output in the stereo layout (2026-12-09). The sink
-  restarts it at a change of track (`Restart renderer - audio track changed`).
+- Decoded PCM sometimes stays silent for the whole playback from the start, with the digital output
+  Auto: on 2026-12-10, 9 of 40 starts of a 5.1 tone clip with the digital output switched from
+  Pass Through to Auto before each start, then batches of 0 of 10 and 3 of 5 with it left on Auto
+  (2 of 28 on 2026-12-09): the rate swings with the TV's state. The eARC output takes its layout
+  from the DSP: the kernel only relays the `output_status` event of the eARC output module
+  (`output.c` `_cb_output_status`), which follows the layout the DSP's mixer chose for its input
+  (`lgmix_event_first`); routing (`alsa_sndout.c` `_set_output`) never sets it. The renderer's
+  converters send 5.1 (`mod_pcm_cvt ... first event (OUT) ... acmod=7`) in silent starts too; the
+  mixer gets a stereo first event about 0.34 s after the sink's (`acmod 2, layout lr(8ch)`) in
+  every start, and in audible ones a 5.1 one shortly after, which the silent ones never get, so
+  the output stays at `ARC pcm 8 ch 2 acmod`. Where the 5.1 event is lost or why the mixer keeps
+  stereo is decided in the DSP firmware, which is not public. A pause and resume brings it back:
+  the sink stops and starts its renderer (`AREN_IO_STOP`/`AREN_IO_START`) and a new 5.1 event
+  reaches the mixer. What did not help, and why by the code: holding the sink's first buffer until
+  eARC showed 6-channel PCM (7 of 40 silent); reporting the codec again (4 of 20): the audio
+  service's eARC writes return early when the routing parameters do not change
+  (`_set_output`, "params ... are the same"); setting the sink's `play-speed` to its value 1000
+  (3 of 20): the kernel acts on a play speed only when it changes (`notifier_set_play_speed`, and
+  `aren_set_speed` maps 0 to 1000). A real change (1001, back to 1000 after 0.1 s) could not be
+  judged: its batch and the one before it had no silent start. Taking only LG's sink to PAUSED and
+  back to PLAYING 2 s after its first buffer (from a thread of the element's; a 0.1 s pause was not
+  heard, the playback went on) is not what a player's pause does: the output did not go back to
+  the stereo layout, and the mixer got no new first event after it; in 24 starts the one that
+  stayed silent (no first event at the mixer at all, no output status) stayed so (2026-12-10).
+  Earlier (2026-12-09): new caps, also with `restart=true`, and turning `pcm-multi-ch` off and on
+  again left the sink without a new first event.
+- Matching LG's own use of the multichannel PCM path does not help. LG's directmedia player (Netflix,
+  cloud gaming: an `appsrc` straight into the sink) creates the sink with `app-type=DIRECTMEDIA`,
+  `sync=FALSE`, `nodelay=TRUE`, `disable-gstsync=TRUE` (a real-time module at the renderer's head,
+  no lip sync) and, for more than 5 channels, `pcm-multi-ch` (`pcm-bypass` for Stadia, which keeps
+  the mixer input stereo), with caps of the real channel count (6, mask 0x3f) (libpf
+  `DirectMediaPlayer::createAudioPath`). Taking turns run by run on 2026-12-10 (digital output
+  Auto, 15 decoded starts each): 8 channels as the element sends them 1 silent, 6 channels with
+  mask 0x3f 1 silent, the sink in DIRECTMEDIA mode 8 silent. Under Auto every PCM route goes
+  through the DSP's mixer (mixer port 2, `alsa_sndout.c` `_connect_pcm`); the mixer-free route
+  (renderer bypass, `update params(0 1 0 0)`) needs the eARC output type unmixed, which the audio
+  service writes only under Pass Through.
+- The element's first bitstream mode (until 2026-12-11; since then the TV's decoder's route, below)
+  rode that same PCM-bypass route ("Cloud Game PCM Multi Channel Bypass" in
+  `alsa_sndout.c` `_get_output_format`): the kernel connects an ES bypass only for an LG kernel
+  decoder that reports AC-3, E-AC3, MAT, TrueHD, AAC or DTS (`_is_decoder_bypass`), and LG ships no
+  TrueHD or DTS decoder. On that route the bypass converter defaults to 2 output channels and
+  nothing official sets it (hence `PCMCVT_SET_ALLFMT`), and `pcm-multi-ch` must be on when the sink
+  connects (so the kernel builds the PCM bypass pipeline), off at the first buffer (so the sink's
+  first event takes its ES branch) and on again (so the sink copies the buffers to the bypass
+  input): that sequence followed from the sink's code (`lgao_push_first_event`, `lgao_feed`).
+  Copying LG's decoder caps (`es`, `codec-str`, ...) from another element cannot route a real ES
+  bypass, for E-AC3 as for MAT: the kernel needs a decoder of its own behind them.
+- The kernel's media audio decoder (`/dev/lg/adec0`, ioctls with magic `'D'`: `SET_INDEX`,
+  `SET_CODEC`, `GET_UID`, `START`, `STOP`, ...; `aud_kapi_decoder.h`, `aapi_media.c`) is what LG's
+  `ac3_audiodec` fronts: it opens a decoder slot (two for media), sets the codec on the DSP's
+  `decoderbin`, and feeds frames and reads PCM and IEC 61937 bursts back through LG's module IPC
+  library (an `appsrc` and two `appsink` modules connected to the decoder in the DSP graph). The
+  kernel routes by the codec such a decoder reports, which is why LG's own formats get a real ES
+  bypass. The codec enum built for this TV (y26 board, Dolby MS12 2.8) has MAT and TRUE_HD but no
+  DTS (`SUPPORT_DTSX` is off since the 2025 boards). With no playback running, a slot set to E-AC3
+  and one set to MAT each got a decoder module in the DSP; TRUE_HD did not ("can't find decoder!!
+  : TRUE_HD"; 2026-12-11, slot 0: slot 1 was taken). The kernel's close of the device closes the
+  slot it was set to without checking who opened it, so a client whose `SET_INDEX` failed must set
+  -1 before closing.
+- The DSP's MAT decoder decodes TrueHD fed from user space (2026-12-11, a standalone test program,
+  no playback; `build/probe/adec/adecmat.c` in the scratch tree): slot opened, `SET_PROC_ID` with
+  libaa's processor id, codec 5 (MAT), an `appsrc` connected to decoder input 0 and `appsink`s to
+  outputs 0 and 1, input type 10 (system), an empty first event, `START`, then the MAT frames
+  (each IEC 61937 burst's payload, 61424 bytes, in the MAT bitstream's byte order, every 20 ms,
+  ES type, 90 kHz timestamps). The kernel logged `Dec Info : codec(5), freq(48000), ch(10)`; the
+  PCM appsink got real-time 10-channel 32-bit 48 kHz PCM (`atmos=true`, peak -4.7 dBFS). Whole
+  bursts did not decode (little-endian: nothing; big-endian: a fraction). The bypass appsink got
+  a first event (`es=true, codec=mat, data-rate=192000, atmos=true`) but no data, with output
+  modes 0 to 3; LG's E-AC3 fed the same way gave both PCM and IEC 61937 bursts on the bypass
+  appsink at once. Without a renderer the kernel's reroute for the decoder's info found no main
+  audio (`invalid main_audio`). Its delay is 32 samples, the same after a flush; it decodes about
+  five times faster than real time, and the timestamps it gives back are all 0 (a clip with tone
+  bursts at known times, fed through `src/lgkdec.c`; 2026-12-11).
+- The element on that route (TrueHD, 2026-12-11; the default since, `EARCPASS_TV_DECODER`): the
+  MAT frames go to the decoder of the sink's slot (the sink's `index`), its PCM to the sink with
+  the caps LG's decoder
+  element gives (`codec=20`, `acmod`, `dolby`, `atmos`; metadata buffers flagged 0x100000 and
+  0x800000 as it flags them), `pcm-multi-ch` off; under Pass Through the bursts go along as the ES
+  (flag 0x200000; caps `es=true, codec-str=mat, data-rate=192000`, 8 channels of 16 bit). With the
+  digital output Auto, 12 of 12 starts of the 5.1 tone clip were heard (the multichannel PCM path:
+  9 of 40 silent), eARC `2,7,0,0,1` and the soundbar showing Dolby Atmos for an Atmos track (the
+  object metadata passed on). Under Pass Through the soundbar showed Dolby Atmos, the kernel set
+  the decoder's pass-through route (`update params(4 1 0 0)`, `Event BYPASSS ... 8ch 16bit`),
+  with no converter set-up, `pcm-multi-ch` sequence or gate; starts in the middle of a playback (a
+  change of track, a change of the setting to Pass Through) pass through too.
+- After a seek, sound through a decoder of the TV's comes 0.32–0.42 s later than the playback
+  position: LG's own E-AC3 (a tone clip, 0.32 s under Pass Through, 0.42 s under Auto) as TrueHD
+  through the MAT decoder (0.35–0.42 s); the PCM routes (LG's PCM, the multichannel PCM path, the
+  bitstream on the PCM-bypass route) about 0.15 s. Not the decoder's delay (above): the timing of
+  the route LG's own formats take.
+- DTS on the decoder's route: after TrueHD on it (decodebin3 keeps the element for a change to a
+  DTS track), the DTS link sent as the ES with silent PCM in the decoder's format reached the
+  receiver as DTS and was heard (suite cases E21, S12). From the start, with the decoder opened
+  but given nothing, it did not: the kernel set the decoder's route up only once it had decoded
+  (no `update params(4 1 ...)`), and the soundbar showed PCM in all 8 DTS cases tried. With one
+  frame of TrueHD silence fed first it did: DTS, DTS-HD MA and DTS:X (shown as DTS:X) from the
+  start, in M2TS, after a resume and a seek; FFmpeg's decoded DTS in the decoder's format under
+  Auto (eARC `2,7,0,0,1`, the soundbar on Dolby Audio), heard also after a change of track from
+  TrueHD (S14, all phases; on the multichannel PCM path 4 of 5 silent there) and under PCM
+  (stereo). A change of the setting from Pass Through to Auto left the soundbar without signal
+  until the flushed decoder got that frame again (S16, then heard in 2 of 2). With that one frame
+  only, decoded DTS under Auto lost the signal about 5 s after a resume, for the rest of the
+  playback, a seek included (E17); with a frame of silence decoded for each 20 ms of DTS sent, the
+  decoder busy as for TrueHD, it was heard in all phases (2 of 2). All 2026-12-11.
+- A change of the setting during a playback lets the soundbar lock again more than once while the
+  TV switches its output: from Pass Through to Auto on the decoder's route, three short losses of
+  signal within 1.2 s (S15).
+- LG's sink hung when `pcm-multi-ch` was turned on while it rendered another decoder's stream: on
+  a change of track from LG's AC-3 or E-AC3 back to TrueHD, the element found the sink and set the
+  flag while the AC-3 still played. The sink's feed copies every PCM buffer into the bypass input
+  as soon as the flag is on (`lgao_feed`), while the renderer takes the flag only when it is set
+  up (`lgao_config`); the sink then never reached the element's stream start or caps, upstream
+  stopped after about 0.9 s of data and the DSP's renderer started over every 0.35 s (T09, E21,
+  S12, every time on the decoder's route). The sink reopens its renderer for new caps only when
+  rate, channels, sample size, endianness or sign differ (`lgao_compare_audio_info`: not the
+  codec or `es`), and for a new stream id (`Restart renderer - audio track changed`). The element
+  now leaves the flag to its caps when the sink already has caps (from the sink's disassembly,
+  2026-12-11).
+- On the decoder's route a change of the setting from Pass Through to Auto in the middle of a
+  playback changes only the caps' pass-through fields; the sink kept its renderer, and the soundbar
+  got no signal for the rest of the setting in one run of two (E23). With a new stream id the sink
+  sets its renderer up again (`Restart renderer`), as it does between LG's own decoders: E23 was
+  heard in all phases in 3 runs of 3 (2026-12-11).
+- Under Pass Through with the element's passthrough turned off (`EARCPASS_PASSTHROUGH=0`), TrueHD
+  decoded by the TV's decoder and reported as `truehd` was silent: the audio service keeps eARC in
+  its pass-through mode (`2,6,0,0,0`) for it, and there was no pass-through stream (E11). Reported
+  as 6-channel `pcm` instead, eARC took 6-channel PCM (`2,1,6,0,0`) and decoded TrueHD, DTS-HD MA
+  and DTS from a DTS CD file (which the link cannot carry) were heard (E11, E12, T30; 2026-12-11).
+  In T30 the element had started in bitstream mode and switched to decoding a few milliseconds
+  later, before any caps had gone out: the new stream id for the sink's renderer then came right
+  after the first and the sound stayed silent; the element now sends it only once the sink has had
+  caps from it.
+- LG's own 5.1 PCM goes to eARC as stereo PCM under Pass Through as under Auto (above): LG mixes
+  multichannel PCM down rather than pass it on, so its PCM path never has a silent start.
+- 8-channel PCM given to LG's sink as plain PCM (no `pcm-multi-ch`, no decoder caps) reaches the
+  mixer as its front pair only: reported as 6-channel `pcm`, eARC took 6-channel PCM and of the
+  5.1 tone clips nothing was heard, of a film the front channels. Folded down to stereo by the
+  element and reported as 2-channel `pcm` (eARC `2,1,2,0,0`), the mixer had all five channels'
+  tones in its two (`MixerCapture`); the TV's microphone hears no stereo PCM from the soundbar, LG's
+  own included (2026-12-11).
+- The MAT decoder gives 5.1 in its first six channels in WAV order (FL FR FC LFE SL SR), the other
+  four empty (the 5.1 tone clip through `src/lgkdec.c`, 2026-12-11): the slot order of the
+  element's own decoded PCM.
+- LG's own multichannel PCM does not take this path: a 5.1 PCM track in MKV that the TV plays
+  itself went to eARC as stereo PCM (`2,1,0,0,1`; the mixer took it as `acmod 2, layout lr(2ch)`),
+  with the digital output Auto as with Pass Through. 5.1 PCM over eARC comes only with the sink's
+  `pcm-multi-ch` (LG's Netflix "directmedia" path), which the element uses; that is where decoded
+  sound stays silent at times.
+- Suite case S13 (TrueHD from the start, E-AC3, DTS decoded, back to TrueHD) was silent from its
+  last change on, every time: decodebin3 keeps the element for DTS → TrueHD, it decodes to the
+  same PCM and sends no new caps, but the new stream start reaches LG's sink, which restarts its
+  renderer about a second later (`Restart renderer - audio track changed(decodebin3)`), after
+  the codec report and the eARC routing update of the change (`update params`); the DSP's mixer
+  then took the stream as stereo (`lgmix_event_first ... acmod 2, layout lr(8ch)`; `acmod 7,
+  layout acmod7(8ch)` in the change before, heard). The element now gives the sink its own stream
+  start again for a new input while decoding, which the sink ignores: S13's last change was heard
+  in five runs out of five (2026-12-10).
+- A change into decoding after LG's decoder (the element comes in, the sink reopens its renderer
+  for the PCM caps and restarts it for the stream id a second later) goes silent at times: on
+  2026-12-10, with the TV's own microphone recording, S12's last change (TrueHD, DTS, E-AC3, back
+  to TrueHD) in 3 of 5 runs, S13's change to DTS in 1 of 6, E21's last change in 2 of 5, T09's in
+  none of 5; with the recording started only after the change, S12's in 1 of 4 (an external
+  USB microphone on 2026-12-09: these changes heard but for one T09 run in 7). Leaving out the restart
+  (the sink given its own stream start) made S12's silent in 2 of 2. In the silent ones the DSP's
+  gain modules were unmuted at unity as in heard ones, and the kernel's first-event, routing and
+  eARC messages did not tell the two apart.
+- At a playback speed other than 1 (HTML5 `playbackRate` 2) the TV is silent, its own formats
+  included: LG's E-AC3, a TrueHD bitstream and decoded TrueHD all went silent at 2x (the soundbar
+  showing PCM) and came back at 1x, the bitstream as Dolby Atmos about 1.5 s after the return,
+  with no noise (2026-12-10; the kernel routes eARC to PCM while the speed is not 1000).
+- A pause and resume brings back a decoded start that stayed silent: at the resume the sink sets
+  the play speed again, the kernel reconnects the eARC output and it takes the 5.1 layout
+  (`ARC pcm 8 ch 7 acmod` 29 ms later) without a new first event from the renderer: 1 silent start
+  of 12 with a pause after 6 s, heard after the resume (2026-12-10). Every pause put the output
+  back to `8 ch 2` and every resume to `8 ch 7`.
 - With the digital output PCM, the TV's stereo downmix of the 5.1 tone clip reaches the room
   about 33 dB below passthrough at the centre tone, for LG's own E-AC3 decoding as for earcpass.
 - Reading the properties of a module outside the DSPs during a playback
@@ -267,6 +428,15 @@ not work. How the plugin uses this: [DEVELOPMENT.md](DEVELOPMENT.md).
   boot hook now builds and mounts again, up to three times. At the boot of 2026-12-09 it was mounted at the first try and gone
   from /tmp about half a minute later; the mount kept it (the registry LG reads held the plugin)
   and TrueHD played through as a bitstream.
+- Reading the DSP module graph (`/proc/aaudio/dot_module_connection`) while the audio service had
+  the kernel connect modules for an eARC routing change deadlocked LG's audio driver (2026-12-10,
+  at a bitstream start): the graph is printed under the processors lock and takes each module's
+  lock inside it (`ml_show`), the connection holds a module's lock and then takes the processors
+  lock (`aud_modlist_connect_inst` → `search_modimpl`). `audiooutputd`, `avmutemanager`, every
+  ALSA control access and the next playbacks then blocked (load average 25 with the CPU idle)
+  until a reboot. The element read the graph with every buffer at the sink until it showed the
+  bypass path, about a second at each start, right while the routing changes; it now reads it only
+  once eARC has stayed in TrueHD mode 150 ms, at most every 100 ms.
 - The copies of LG's components are also visible to other apps: the sandboxes of Netflix, YouTube
   and LG's voice services bind-mount `/usr/lib` into their own roots, and the bind mounts propagate
   there (31 entries for one plugin).
