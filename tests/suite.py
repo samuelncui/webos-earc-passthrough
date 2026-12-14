@@ -13,7 +13,7 @@ report gives the plugin's mode, what the soundbar showed and how long it took to
 the microphone heard the expected track (soon enough, without extra sound or dropouts: tests/mic.py
 run again with the phases' start times; tests/tone.py for the test-signal clips, tone-*), and pass
 or fail. Needs numpy and scipy (tests/mic.py)
-and ffprobe. Samples: see DEVELOPMENT.md (Testing on a TV); the names are in CASES below.
+and ffprobe. Samples: see TESTING.md (Samples); the names are in CASES below.
 """
 import argparse
 import concurrent.futures

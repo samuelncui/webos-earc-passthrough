@@ -22,7 +22,8 @@ rm -rf "$DIST/$NAME"
 mkdir -p "$DIST/$NAME/lg/lib" "$DIST/$NAME/lg/res"
 cp "$SO" "$ROOT/tv/install.sh" "$ROOT/tv/uninstall.sh" "$ROOT/tv/lg-plugins.sh" \
 	"$ROOT/tv/earcpass-boot" "$ROOT/tv/gst-overlay.sh" "$ROOT/tv/gst-overlay-boot" \
-	"$ROOT/tv/earcpass.conf" "$ROOT/README.md" "$ROOT/LICENSE" "$DIST/$NAME/"
+	"$ROOT/tv/earcpass.conf" "$ROOT/README.md" "$ROOT/INSTALL.md" "$ROOT/KNOWN_ISSUES.md" \
+	"$ROOT/LICENSE" "$DIST/$NAME/"
 cp "$LG"/*.so "$DIST/$NAME/lg/"
 cp "$LG"/lib/* "$DIST/$NAME/lg/lib/"
 cp "$LG"/res/* "$DIST/$NAME/lg/res/"
@@ -37,9 +38,9 @@ OSS=$(sed -n 's/^OSS_FORM="\(.*\)"/\1/p' "$ROOT/scripts/build-lg-plugins.sh")
 	echo "- FFmpeg $(sed -n 's/^TAG=//p' "$ROOT/scripts/ffmpeg.sh") (libavformat, libavcodec, libavutil; spdif muxer, mlp/dca"
 	echo "  parsers, truehd/mlp/dca decoders), linked statically, built without --enable-gpl and"
 	echo "  --enable-nonfree: LGPL-2.1-or-later. Source: https://ffmpeg.org, build: scripts/ffmpeg.sh."
-	echo "- The decoding to multichannel PCM is derived from gstlghdaudiodec.c of webos-lghd"
+	echo "- The decoding with FFmpeg is derived from gstlghdaudiodec.c of webos-lghd"
 	echo "  (https://github.com/File48/webos-lghd, commit 727edc2): LGPL-2.1-or-later."
-	echo "- The passthrough's link format and converter setup follow Kodi's webOS audio passthrough"
+	echo "- The passthrough's link format follows Kodi's webOS audio passthrough"
 	echo "  (https://github.com/xbmc/xbmc/pull/30556, GPL-2.0-or-later)."
 	echo "- libgcc parts linked with -static-libgcc are covered by the GCC Runtime Library Exception."
 	echo
