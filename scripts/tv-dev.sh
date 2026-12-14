@@ -16,7 +16,7 @@ if [ "$cmd" = install ]; then
 	ssh -o BatchMode=yes "root@$host" "rm -rf /tmp/earcpass-dev && mkdir -p /tmp/earcpass-dev/lg/lib /tmp/earcpass-dev/lg/res"
 	scp -q -o BatchMode=yes "$ROOT/build/armv7/libgstearcpass.so" "$ROOT/tv/lg-plugins.sh" \
 		"$ROOT/tv/earcpass-boot" "root@$host:/tmp/earcpass-dev/"
-	scp -q -o BatchMode=yes "$ROOT"/build/armv7/lg/*.so "root@$host:/tmp/earcpass-dev/lg/"
+	scp -q -o BatchMode=yes "$ROOT"/build/armv7/lg/*.so "$ROOT"/build/armv7/lg/stock.sha256 "root@$host:/tmp/earcpass-dev/lg/"
 	scp -q -o BatchMode=yes "$ROOT"/build/armv7/lg/lib/* "root@$host:/tmp/earcpass-dev/lg/lib/"
 	scp -q -o BatchMode=yes "$ROOT"/build/armv7/lg/res/* "root@$host:/tmp/earcpass-dev/lg/res/"
 fi
@@ -28,7 +28,7 @@ if [ $cmd = install ]; then
 	rm -rf $D/lg
 	mkdir -p $D/plugins $D/lg/lib $D/lg/res
 	mv /tmp/earcpass-dev/libgstearcpass.so $D/plugins/
-	mv /tmp/earcpass-dev/lg/*.so $D/lg/
+	mv /tmp/earcpass-dev/lg/*.so /tmp/earcpass-dev/lg/stock.sha256 $D/lg/
 	mv /tmp/earcpass-dev/lg/lib/* $D/lg/lib/
 	mv /tmp/earcpass-dev/lg/res/* $D/lg/res/
 	mv /tmp/earcpass-dev/lg-plugins.sh $D/

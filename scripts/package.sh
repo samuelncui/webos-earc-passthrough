@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Package the cross-built plugins and the TV scripts into a release tarball:
 #   build/dist/webos-earc-passthrough-VERSION-armv7.tar.gz (+ .sha256)
-# Run after scripts/ffmpeg.sh, scripts/cross-build.sh and scripts/build-lg-plugins.sh.
+# Run after scripts/ffmpeg.sh, scripts/cross-build.sh, scripts/build-lg-plugins.sh and (on the host)
+# scripts/fetch-stock.sh.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VERSION=$(cat "$ROOT/VERSION")
@@ -16,6 +17,7 @@ for f in libgstisomp4.so libgstmpegtsdemux.so libgstavi.so libgstmpegpsdemux.so 
 	[ -f "$LG/$f" ] || { echo "missing $LG/$f: run scripts/build-lg-plugins.sh" >&2; exit 1; }
 done
 [ -f "$FFMPEG_LICENSE" ] || { echo "missing $FFMPEG_LICENSE: run scripts/ffmpeg.sh" >&2; exit 1; }
+[ -f "$LG/stock.sha256" ] || { echo "missing $LG/stock.sha256: run scripts/fetch-stock.sh root@TV" >&2; exit 1; }
 
 DIST=$ROOT/build/dist
 rm -rf "$DIST/$NAME"
@@ -24,7 +26,7 @@ cp "$SO" "$ROOT/tv/install.sh" "$ROOT/tv/uninstall.sh" "$ROOT/tv/lg-plugins.sh" 
 	"$ROOT/tv/earcpass-boot" "$ROOT/tv/gst-overlay.sh" "$ROOT/tv/gst-overlay-boot" \
 	"$ROOT/tv/earcpass.conf" "$ROOT/README.md" "$ROOT/INSTALL.md" "$ROOT/KNOWN_ISSUES.md" \
 	"$ROOT/LICENSE" "$DIST/$NAME/"
-cp "$LG"/*.so "$DIST/$NAME/lg/"
+cp "$LG"/*.so "$LG"/stock.sha256 "$DIST/$NAME/lg/"
 cp "$LG"/lib/* "$DIST/$NAME/lg/lib/"
 cp "$LG"/res/* "$DIST/$NAME/lg/res/"
 OSS=$(sed -n 's/^OSS_FORM="\(.*\)"/\1/p' "$ROOT/scripts/build-lg-plugins.sh")

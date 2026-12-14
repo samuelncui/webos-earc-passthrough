@@ -15,14 +15,14 @@ and record in FINDINGS.md what it taught about the platform, if anything.
   LG S80TR soundbar on eARC. Other models, firmware and receivers are untested.
 - **The prebuilt release fits that firmware only.** It replaces eight of LG's GStreamer plugins and
   one library with copies built from LG's source for 43.21.98, and the plugin is linked against
-  that TV's libraries. The installer checks that each file loads on the TV, not which firmware the
-  TV runs: on other firmware the copies would replace LG's own, possibly different, versions. A
-  check of LG's files against the hashes of the firmware it was built for, as dts_restore_plus
-  does, would catch it. On another TV, build for it
+  that TV's libraries. On a TV whose LG files differ from that firmware's, the installer
+  installs nothing (DEVELOPMENT.md, "LG's GStreamer components"). On another TV, build for it
   ([INSTALL.md](INSTALL.md#4-build-for-your-tv), step 4).
-- **A firmware update is not detected.** After one, the boot hook binds the copies built for the
-  old firmware over LG's new files at every boot. Uninstall before updating the firmware, then
-  build for the new one.
+- **After a firmware update the plugin runs without the copies.** The boot hook then binds none of
+  them, so LG's new files stay in place (`/tmp/earcpass-boot.log` names the files that differ), but
+  the plugin still loads: only what LG's own components pass on reaches it, and it uses the old
+  firmware's decoder interface (next entry). Uninstall before updating the firmware, then build for
+  the new one.
 - **The TV's decoder interface is this firmware's**: the ioctls of `/dev/lg/adec0`, LG's module IPC
   library and the codec numbers of this kernel (FINDINGS.md, "The sink, the DSP and the TV's
   decoder"). Where the decoder cannot be opened the plugin decodes to stereo PCM and says so in

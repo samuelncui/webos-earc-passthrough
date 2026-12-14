@@ -85,8 +85,13 @@ back if the overlay build fails. Not built with the switch: LG's Matroska demuxe
 already reaches the element) and LG's hardware decoder proxy (`decproxy`, `fakedec`), whose DTS
 would claim the tracks for a DSP that has no DTS decoder.
 
-There is no check of LG's files against the firmware, by decision: the TV it was made for keeps its
-firmware. What that means for other TVs and for firmware updates: KNOWN_ISSUES.md, "Compatibility".
+The copies are built for one firmware. `lg/stock.sha256` holds the SHA-256 of each of LG's files
+they replace, as the TV they are built for has them (`scripts/fetch-stock.sh`); `lg-plugins.sh
+verify` compares the TV's files with it, reading them under any bind mount in a private mount
+namespace, so it works with the copies bound. `install.sh` installs nothing and `bind`, at every
+boot, binds nothing unless every file matches: the copies come from one source tree, and a part of
+them next to LG's files of another firmware is a combination nobody has built or tested. What it
+leaves open: KNOWN_ISSUES.md, "Compatibility".
 
 ### Mode
 
@@ -195,7 +200,7 @@ it gets as plain PCM the TV plays only the front pair.
 | `src/gstearcpass.c` | the element |
 | `src/lgkdec.c`, `src/lgkdec.h` | a front end to the TV's own audio decoder (`/dev/lg/adec0`, LG's module IPC library) |
 | `src/matsilence.h` | a MAT frame of TrueHD silence for the decoder while DTS plays (made by `scripts/mat-silence.sh`) |
-| `scripts/` | the build steps run in the container (`ffmpeg.sh`, `cross-build.sh`, `build-lg-plugins.sh`: fetches LG's source, patches, builds and checks the copies of LG's components), `fetch-sysroot.sh`, `package.sh`, `tv-dev.sh` |
+| `scripts/` | the build steps run in the container (`ffmpeg.sh`, `cross-build.sh`, `build-lg-plugins.sh`: fetches LG's source, patches, builds and checks the copies of LG's components), `fetch-sysroot.sh`, `fetch-stock.sh`, `package.sh`, `tv-dev.sh` |
 | `tv/` | what goes on the TV: installer, uninstaller, default settings, `lg-plugins.sh` and its boot hook, the registry overlay and its boot hook |
 | `tests/` | the test player app and the test scripts ([TESTING.md](TESTING.md)) |
 | `cross/` | `glibconfig.h` for the 32-bit ARM target |
@@ -217,9 +222,10 @@ remove TV_HOST` takes them off again. Test as in TESTING.md.
 ## Making a release
 
 1. Set `VERSION`.
-2. Build all steps (INSTALL.md, step 4) against the TV the release is for. The copies of LG's
-   components come out byte for byte the same from the same source (FINDINGS.md, "LG's media
-   pipeline and its demuxers"), so a rebuild gives the files that were tested.
+2. Build all steps (INSTALL.md, step 4) against the TV the release is for, `fetch-stock.sh`
+   included: the release then installs only on that firmware. The copies of LG's components come
+   out byte for byte the same from the same source (FINDINGS.md, "LG's media pipeline and its
+   demuxers"), so a rebuild gives the files that were tested.
 3. Install the package on that TV and run the suite (TESTING.md); record new problems in
    KNOWN_ISSUES.md.
 4. Tag `vVERSION` and publish a GitHub release with `build/dist/webos-earc-passthrough-VERSION-armv7.tar.gz`

@@ -22,9 +22,14 @@ RES="res/libgstadaptiveng.so"
 for f in libgstearcpass.so lg-plugins.sh earcpass-boot gst-overlay.sh gst-overlay-boot; do
 	[ -f "$HERE/$f" ] || { echo "missing $f next to install.sh" >&2; exit 1; }
 done
-for f in $LG $LIBS $RES; do
+for f in $LG $LIBS $RES stock.sha256; do
 	[ -f "$HERE/lg/$f" ] || { echo "missing lg/$f next to install.sh" >&2; exit 1; }
 done
+# the copies are for one firmware: LG's files on this TV must be the ones they were built against
+if ! EARCPASS_LG="$HERE/lg" sh "$HERE/lg-plugins.sh" verify; then
+	echo "this release is for another firmware or TV (see above); nothing installed: build it for this TV" >&2
+	exit 1
+fi
 
 # The plugin and each copy must load on this TV before they replace LG's: the copies with the copied
 # RIFF library in front of LG's (the AVI demuxer uses it).
@@ -43,7 +48,7 @@ rm -rf "$D/lg"   # the boot hook binds every file in it
 mkdir -p "$D/plugins" "$D/lg/lib" "$D/lg/res" "$B/init.d"
 cp "$HERE/libgstearcpass.so" "$D/plugins/libgstearcpass.so.tmp"
 mv "$D/plugins/libgstearcpass.so.tmp" "$D/plugins/libgstearcpass.so"
-for f in $LG $LIBS $RES; do
+for f in $LG $LIBS $RES stock.sha256; do
 	cp "$HERE/lg/$f" "$D/lg/$f"
 done
 cp "$HERE/lg-plugins.sh" "$D/lg-plugins.sh"
