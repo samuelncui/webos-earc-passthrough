@@ -179,17 +179,10 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 install()
 base = f"http://127.0.0.1:{port}"
 paused = os.environ.get("TVPLAY_PAUSED") == "1"  # load only; TVPLAY_STEPS starts the playback
-def screen_off():
-    """the TV is an OLED: a launch, also one that only passes the player a command, turns the
-    screen on; off again at once (tv-play.sh's guard catches what this misses)"""
-    call("luna://com.webos.service.tvpower/power/turnOffScreen", {}, 0.5)
-
-
 print("launch:", call("luna://com.webos.applicationManager/launch",
                       {"id": app, "params": {"url": f"{base}/{'index' if hls else 'media'}.{ext}", "report": base + "/status",
                                              "paused": paused}})[:120],
       flush=True)
-screen_off()
 for _ in range(100):
     if any(s["event"] == ("loadedmetadata" if paused else "playing") for s in statuses):
         break
@@ -198,7 +191,6 @@ for _ in range(100):
 
 def command(params):
     call("luna://com.webos.applicationManager/launch", {"id": app, "params": params}, 0.8)
-    screen_off()
 
 
 steps = os.environ.get("TVPLAY_STEPS")

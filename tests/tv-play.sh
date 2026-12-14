@@ -7,11 +7,13 @@
 # plugin log. TVPLAY_STEPS="wait:8,pause:3,play:5,seek:20000,wait:6" pauses and seeks; with
 # TVPLAY_PAUSED=1 the file is only loaded until a play step, as while a player buffers.
 # With MIC_REC=out.wav it also records the room with an ALSA capture device MIC (default
-# plughw:0,0) next to the speakers, or with MIC=tv the TV's built-in microphone, and finds with
-# tests/mic.py when which audio track of SAMPLE was heard (out.json). GAINS=1 also records the DSP's gain modules during the playback. With
-# SOUNDBAR=host (an LG network soundbar) it prints the input format the soundbar reports, and
-# with SOUNDBAR_VOL=n it sets that soundbar volume first (and leaves it). A directory as SAMPLE
-# is an HLS or DASH stream (its index.m3u8 or index.mpd and segments).
+# plughw:0,0) next to the speakers, with MIC=tv the TV's built-in microphone or with MIC=tvmix the
+# TV mixer's capture tap (decoded sound only, digitally), and finds with
+# tests/mic.py when which audio track of SAMPLE was heard (out.json). GAINS=1 also records the
+# DSP's gain modules during the playback. With SOUNDBAR=host (an LG network soundbar) it prints
+# the input format the soundbar reports, and with SOUNDBAR_VOL=n it sets that soundbar volume first
+# (and leaves it). A directory as SAMPLE is an HLS or DASH stream (its index.m3u8 or index.mpd and
+# segments).
 #   TV_HOST=tv tests/tv-play.sh SAMPLE.mkv [SECONDS]
 # Restores the sound output and digital output afterwards if it changed them (not with
 # TVPLAY_KEEP=1: a series of runs, whose caller puts them back at its end). One SSH connection
@@ -57,7 +59,7 @@ restore() {
 		[[ $c_out == "$p_out" && $c_dig == "$p_dig" ]] || log "restored $p_out / $p_dig"
 	fi
 	if [[ -n $screen_guard ]]; then
-		tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; rm -f /tmp/tvplay-screen.pid /tmp/tvplay-ps'
+		tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; rm -f /tmp/tvplay-screen.pid'
 	fi
 	luna luna://com.webos.service.tvpower/power/turnOffScreen '{}' >/dev/null
 	log "screen off"
@@ -103,24 +105,28 @@ scp -q "${SSHO[@]}" "$HERE/tv-app.py" "root@$host:/tmp/" 9>&-
 tv "rm -rf /tmp/tvplay-player"
 scp -q -r "${SSHO[@]}" "$HERE/player" "root@$host:/tmp/tvplay-player" 9>&-
 tv ': >/tmp/earcpass.log'
-# The TV is an OLED: keep the screen off for the whole test (launching the player wakes it), and
-# off afterwards (see restore).
-tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; (p=; trap "kill -9 \$p 2>/dev/null; exit" TERM; while :; do f=/tmp/tvplay-ps; luna-send -i luna://com.webos.service.tvpower/power/getPowerState "{}" >$f 2>&1 & p=$!; sleep 0.5; kill $p 2>/dev/null; sleep 0.1; kill -9 $p 2>/dev/null; if grep -q "\"Active\"" $f; then luna-send -i luna://com.webos.service.tvpower/power/turnOffScreen "{}" >/dev/null 2>&1 & p=$!; sleep 0.5; kill $p 2>/dev/null; sleep 0.1; kill -9 $p 2>/dev/null; fi; sleep 0.1; done) >/dev/null 2>&1 </dev/null & echo $! >/tmp/tvplay-screen.pid'
+# The TV is an OLED: keep the screen off for the whole test (launching the player turns it on),
+# and off afterwards (see restore). tests/tv-screen-guard.sh turns it off at each change to lit.
+scp -q "${SSHO[@]}" "$HERE/tv-screen-guard.sh" "root@$host:/tmp/tvplay-screen.sh" 9>&-
+tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; sh /tmp/tvplay-screen.sh </dev/null >/dev/null 2>&1 & echo $! >/tmp/tvplay-screen.pid'
 screen_guard=1
 sleep 0.2
 
 rec=
 if [[ -n ${MIC_REC:-} ]]; then
 	echo "mic recording from $(date +%s.%3N)"
-	if [[ $mic == tv ]]; then
-		# the TV's built-in microphone (card 1 device 0 on the G6). A boot hook may keep it from LG's
-		# services with /dev/null bind-mounted over its node: undone here only in the recording's own
-		# mount namespace.
+	if [[ $mic == tv || $mic == tvmix ]]; then
+		# the TV's built-in microphone (card 1 device 0 on the G6), or with MIC=tvmix the TV mixer's
+		# capture tap (MixerCapture, device 2: the decoded sound as the mixer has it, digitally). A
+		# boot hook may keep the microphone from LG's services with /dev/null bind-mounted over its
+		# node: undone here only in the recording's own mount namespace.
+		dev=0
+		[[ $mic == tvmix ]] && dev=2
 		# Its own SSH connection, not the shared one: a recording left in a shared session blocks
 		# on its output and keeps the device busy. Its pid (the same through the execs) stops it
 		# with the playback: the device is free for the next run at once.
 		timeout $((secs + 40)) ssh -n -o BatchMode=yes "root@$host" "echo \$\$ >/tmp/tvplay-mic.pid; exec unshare -m \
-			--propagation private sh -c 'umount /dev/snd/pcmC1D0c 2>/dev/null; exec arecord -q -D hw:1,0 -f S32_LE \
+			--propagation private sh -c 'umount /dev/snd/pcmC1D0c 2>/dev/null; exec arecord -q -D hw:1,$dev -f S32_LE \
 			-r 48000 -c 2 -d $((secs + 30)) -t wav'" >"$MIC_REC" 9>&- &
 	else
 		timeout $((secs + 40)) ffmpeg -hide_banner -nostats -loglevel error -f alsa -sample_rate 48000 -channels 2 \
@@ -155,7 +161,7 @@ wait "$player" || true
 [[ -n $rec ]] && sleep 1
 [[ -n $sb ]] && { kill "$sb" 2>/dev/null; wait "$sb" || true; }
 if [[ -n $rec ]]; then
-	[[ $mic == tv ]] && tv 'p=$(cat /tmp/tvplay-mic.pid 2>/dev/null); [ -n "$p" ] && { kill -INT $p; sleep 0.5; kill -9 $p; } 2>/dev/null; rm -f /tmp/tvplay-mic.pid'
+	[[ $mic == tv || $mic == tvmix ]] && tv 'p=$(cat /tmp/tvplay-mic.pid 2>/dev/null); [ -n "$p" ] && { kill -INT $p; sleep 0.5; kill -9 $p; } 2>/dev/null; rm -f /tmp/tvplay-mic.pid'
 	kill -INT "$rec" 2>/dev/null || true   # (gone already when the TV's recording ended)
 fi
 tv 'v=$(amixer -c 0 cget name="Sndout EARC Outputtype" | sed -n "s/.*: values=//p"); echo "eARC after stop: $v"
