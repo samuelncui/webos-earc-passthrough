@@ -42,10 +42,11 @@ replaces them, or this one is installed already).
 
 ## 2. Choose: prebuilt release or your own build
 
-The release on GitHub is built for the tested TV: OLED65G6PSA, firmware 43.21.98, SDK 11.2.0. Use
-it only on a TV that reports that firmware and SDK version; other models with the same firmware
-probably have the same files, but none has been tried. Anything else: build for your TV (step 4).
-Why it matters: KNOWN_ISSUES.md, "Compatibility".
+The release on GitHub is built for the tested TV: OLED65G6PSA, firmware 43.21.98, SDK 11.2.0. Its
+installer installs nothing on a TV whose LG files differ from that firmware's; other models
+with the same firmware may have the same files, but none has been tried. On a TV that reports
+another firmware or SDK version, build for it (step 4). Why it matters: KNOWN_ISSUES.md,
+"Compatibility".
 
 ## 3. Install the prebuilt release
 
@@ -63,8 +64,8 @@ It copies everything to `/media/developer/earcpass` and installs two boot hooks 
 and at every boot: the bind mounts of the copies over LG's files, and a GStreamer registry overlay
 (shared with other plugins) that loads the plugin `earcpass`. Nothing on the system partitions is
 written. Its last line is `done: start a new playback (log: /tmp/earcpass.log, settings:
-/media/developer/earcpass/earcpass.conf)`. If it says `... does not load on this TV; nothing
-installed`, nothing was changed: build for your TV.
+/media/developer/earcpass/earcpass.conf)`. If it says `this release is for another firmware or TV`
+or `... does not load on this TV; nothing installed`, nothing was changed: build for your TV.
 
 ## 4. Build for your TV
 
@@ -77,9 +78,11 @@ Containerfile -t webos-earc-passthrough-build .` and run the steps with `docker 
 git clone https://github.com/samuelncui/webos-earc-passthrough && cd webos-earc-passthrough
 podman build -t webos-earc-passthrough-build .
 scripts/fetch-sysroot.sh $TV
-for s in ffmpeg cross-build build-lg-plugins package; do
+for s in ffmpeg cross-build build-lg-plugins; do
   podman run --rm --network host -v "$PWD":/src:Z -w /src webos-earc-passthrough-build scripts/$s.sh || break
 done
+scripts/fetch-stock.sh $TV
+podman run --rm --network host -v "$PWD":/src:Z -w /src webos-earc-passthrough-build scripts/package.sh
 ```
 
 - `fetch-sysroot.sh` copies the TV's libraries into `build/sysroot`, only for linking.
@@ -95,6 +98,8 @@ done
   often as expected and the result must have LG's exports and features, or the build stops: a stop
   there means LG's source differs and the patches need adapting (DEVELOPMENT.md, "LG's GStreamer
   components").
+- `fetch-stock.sh` records the SHA-256 of each of LG's files the copies replace, as your TV has
+  them, in `build/armv7/lg/stock.sha256`; the package installs only on a TV whose files match.
 - `package.sh` writes `build/dist/webos-earc-passthrough-VERSION-armv7.tar.gz` and its `.sha256`.
 
 Install it as in step 3, from `build/dist` instead of the download.
@@ -106,7 +111,9 @@ ssh $TV 'sh /var/lib/webosbrew/gst-overlay.sh status; sh /media/developer/earcpa
 ```
 
 Expect `INSTALLED (bind-mounted)` with `/media/developer/earcpass/plugins` among the plugin
-directories, and `bound` for each of the nine copies.
+directories, and `bound` for each of the nine copies. `LG's` instead means the copies are not in
+place; `ssh $TV sh /media/developer/earcpass/lg-plugins.sh verify` names LG's files that
+differ from the firmware they were built for.
 
 Set the TV up (README.md, "Set up"). An agent can set the sound output and the digital output over
 SSH; eARC Support is set in the TV's menu:
@@ -144,7 +151,8 @@ file in a test app and prints what reached the receiver (TESTING.md).
 - **A new release**: install it as in step 3. The installer replaces the plugin and the copies and
   keeps `earcpass.conf`.
 - **LG firmware**: uninstall first (step 7), update, then build for the new firmware (step 4) and
-  install that (why: KNOWN_ISSUES.md, "Compatibility").
+  install that. Updated with the plugin installed, the TV keeps LG's new files, but the plugin
+  still loads (KNOWN_ISSUES.md, "Compatibility").
 
 ## 7. Uninstall
 
