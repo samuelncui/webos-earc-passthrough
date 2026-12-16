@@ -116,9 +116,11 @@ up() {
 	done
 	log "power: $s"
 	log "power on reason: $(luna luna://com.webos.service.tvpower/power/getPowerOnReason '{}')"
-	# LG's media service and the plugin's boot hooks need a moment after SSH
+	# LG's media service and the plugin's boot hooks need a moment after SSH. With the overlay
+	# disabled (/var/lib/webosbrew/gst-overlay.disabled) its boot hook never logs "boot hook done",
+	# so there is nothing to wait for.
 	for _ in $(seq 60); do
-		ssh "${SSHO[@]}" "root@$host" 'grep -q "boot hook done" /tmp/gst-overlay-boot.log 2>/dev/null' && break
+		ssh "${SSHO[@]}" "root@$host" '[ -e /var/lib/webosbrew/gst-overlay.disabled ] || grep -q "boot hook done" /tmp/gst-overlay-boot.log 2>/dev/null' && break
 		sleep 2
 	done
 	log "uptime $(ssh "${SSHO[@]}" "root@$host" 'cut -d" " -f1 /proc/uptime') s; $(ssh "${SSHO[@]}" "root@$host" 'tail -n 1 /tmp/gst-overlay-boot.log 2>/dev/null')"
