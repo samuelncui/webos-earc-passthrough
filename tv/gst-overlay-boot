@@ -13,8 +13,8 @@ main() {
 	echo "$(date +%T) boot hook start, uptime $(cut -d' ' -f1 /proc/uptime)s"
 	i=0
 	while [ ! -f /mnt/flash/data/gst_1_0_registry.arm.bin ] && [ $i -lt 60 ]; do sleep 2; i=$((i + 1)); done
-	# at boot the new registry has vanished from /tmp between its build and the mount (twice on
-	# 2026-12-08; what removes it is not known): build and mount again
+	# at boot the new registry can vanish from /tmp between its build and the mount (what removes
+	# it is not known): build and mount again
 	n=1
 	until sh "$OVERLAY" install; do
 		[ $n -ge 3 ] && { echo "overlay not installed"; return 1; }

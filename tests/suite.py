@@ -173,7 +173,6 @@ TONE_HEARD = {"start": 4.0, "resume": 2.0, "seek": 3.0, "track": 4.0, "digital":
 TONE_LAG, TONE_POS, TONE_D, TONE_OLD = (0.0, 1.0), 0.3, 0.2, 0.5
 # s: after a seek, sound through a decoder of the TV's comes later than the position: 0.32-0.42 s
 # for LG's own E-AC3 (S17, S18) and for TrueHD through its MAT decoder, about 0.15 s otherwise
-# (2026-12-11)
 SEEK_LAG_TVDEC = 0.25
 # synthetic test vectors, reported but not counted: dts9624.mkv loops 6 full-scale noise frames
 SYNTHETIC = ("dts9624.mkv",)
@@ -511,7 +510,7 @@ def expected_format(mode, track, setting, tvdec=False):
     if mode == "decoding" and tvdec and setting == "A":
         # decoded on the TV decoder's route (the settings decode): the TV's Dolby output (MAT)
         return "DOLBY ATMOS" if track["codec"] == "truehd" and track["atmos"] else "DOLBY AUDIO"
-    if mode == "bitstream":  # TrueHD without Atmos shows DOLBY AUDIO (build/probe/sig/1.log)
+    if mode == "bitstream":  # TrueHD without Atmos shows DOLBY AUDIO
         return "DTS:X" if track["label"] == "DTS:X" else "DTS AUDIO" if track["codec"] == "dts" \
             else "DOLBY ATMOS" if track["atmos"] else "DOLBY AUDIO"
     if mode == "decoding":

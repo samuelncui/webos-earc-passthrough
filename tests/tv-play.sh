@@ -105,7 +105,7 @@ scp -q "${SSHO[@]}" "$HERE/tv-app.py" "root@$host:/tmp/" 9>&-
 tv "rm -rf /tmp/tvplay-player"
 scp -q -r "${SSHO[@]}" "$HERE/player" "root@$host:/tmp/tvplay-player" 9>&-
 tv ': >/tmp/earcpass.log'
-# The TV is an OLED: keep the screen off for the whole test (launching the player turns it on),
+# Keep the screen off for the whole test (an OLED can burn in; launching the player turns it on),
 # and off afterwards (see restore). tests/tv-screen-guard.sh turns it off at each change to lit.
 scp -q "${SSHO[@]}" "$HERE/tv-screen-guard.sh" "root@$host:/tmp/tvplay-screen.sh" 9>&-
 tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; sh /tmp/tvplay-screen.sh </dev/null >/dev/null 2>&1 & echo $! >/tmp/tvplay-screen.pid'

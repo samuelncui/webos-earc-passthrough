@@ -14,12 +14,14 @@ Each fact lives in one file; the others link to it. Put new content where this t
 | `KNOWN_ISSUES.md` | every open problem: compatibility, limits of the TV, defects, unverified cases, testing gaps | any problem not fixed yet, also pending work; remove it when fixed |
 | `DEVELOPMENT.md` | how the plugin works and why, the code layout, the development loop, making a release | design decisions with their reason |
 | `TESTING.md` | the test tools, the suite, samples, diagnostics on the TV | how to test or look into a TV |
-| `FINDINGS.md` | what LG's platform does, measured and dated; the earlier route; dead ends | anything learned about the TV, the soundbar or GStreamer |
-| `CLAUDE.local.md`, `.local/` | a checkout's own test TV and its rules (not in Git) | addresses, hardware ids, the microphone set-up, local scripts, rules for that TV |
+| `FINDINGS.md` | what LG's platform does, as measured; the earlier route; dead ends | anything learned about the TV, the soundbar or GStreamer |
 
 Write in English. Describe the current state: when a change makes a statement untrue, fix it in the
 same change, and move findings that no longer describe the plugin to "The earlier route" or "Dead
-ends" in FINDINGS.md. Date findings (YYYY-MM-DD) and say what was measured.
+ends" in FINDINGS.md. Say what was measured, and on which model and firmware when it matters.
+
+Tracked files state only what holds for any user. A checkout's own details (addresses, hardware ids,
+the rules for one TV, logs, file names from a library) stay out of Git.
 
 ## How to fix things
 
@@ -51,9 +53,6 @@ Follow [INSTALL.md](INSTALL.md) and the rules for any LG TV below.
 
 ## Testing on a TV
 
-- Before TV work in a checkout that has them, read its untracked `CLAUDE.local.md` and
-  `.local/README.md`: they hold that test TV's addresses and the rules its owner set for it. Put
-  such details there, never in tracked files.
 - Run TV tests in the background, one at a time per TV (`tests/tv-play.sh` takes a lock).
 - Judge a playback by the microphone check (`MIC_REC`, `tests/mic.py`: the expected track heard,
   no raised noise floor), not by the format the soundbar shows, which can be right while the sound

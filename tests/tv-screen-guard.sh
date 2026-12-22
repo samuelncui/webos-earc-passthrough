@@ -1,9 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Runs on the TV (an OLED) during tests: turns the screen off whenever the TV reports it lit. It
-# subscribes to the power service's state and acts on each change, so it does nothing between
-# changes. tests/tv-play.sh and tests/tv-power.sh copy it to /tmp/tvplay-screen.sh and start it,
-# its pid in /tmp/tvplay-screen.pid; killing that pid stops it (tests/tv-clean.sh does).
+# Runs on the TV during tests (against OLED burn-in): turns the screen off whenever the TV reports
+# it lit. It subscribes to the power service's state and acts on each change, so it does nothing
+# between changes. tests/tv-play.sh and tests/tv-power.sh copy it to /tmp/tvplay-screen.sh and start
+# it, its pid in /tmp/tvplay-screen.pid; killing that pid stops it (tests/tv-clean.sh does).
 fifo=/tmp/tvplay-screen.fifo
 rm -f "$fifo"
 mkfifo "$fifo" || exit 1

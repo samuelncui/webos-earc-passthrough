@@ -1,13 +1,13 @@
 # Findings
 
-What LG's platform does, measured on one TV (LG OLED65G6PSA, webOS 26, firmware 43.21.98, with an
-LG S80TR soundbar on eARC), and the approaches that did not work. How the plugin uses this:
-[DEVELOPMENT.md](DEVELOPMENT.md). Open problems: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+What LG's platform does, as measured, and the approaches that did not work. Tested on an LG
+OLED65G6PSA (webOS 26, firmware 43.21.98) with an LG S80TR soundbar on eARC. How the plugin uses
+this: [DEVELOPMENT.md](DEVELOPMENT.md). Open problems: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
-Each finding says what was measured and when (YYYY-MM-DD). Suite case ids (`S14`, `E21`, ...) are
-those of `tests/suite.py` ([TESTING.md](TESTING.md)). Add a finding to the section about the part
-of the platform it concerns. When a change of the plugin makes a finding no longer describe it,
-move the finding to "The earlier route" or "Dead ends" in the same change.
+Each finding says what was measured. Suite case ids (`S14`, `E21`, ...) are those of
+`tests/suite.py` ([TESTING.md](TESTING.md)). Add a finding to the section about the part of the
+platform it concerns. When a change of the plugin makes a finding no longer describe it, move the
+finding to "The earlier route" or "Dead ends" in the same change.
 
 ## LG's media pipeline and its demuxers
 
@@ -68,7 +68,7 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
   1.24.10: its demuxers match the TV's binaries (all switch-only messages present, including IAMF in
   qtdemux and the "commercial" TS properties), unlike the webOS 25 source
   (lgstreamer/gstreamer-webos-25), which lacks both. Built from it with the same switches,
-  `scripts/build-lg-plugins.sh` gives the same files on every run (2026-12-13).
+  `scripts/build-lg-plugins.sh` gives the same files on every run.
 - Bind mounts over `/usr/lib` reach other apps too: the sandboxes of Netflix, YouTube and LG's
   voice services bind-mount `/usr/lib` into their own roots, and the mounts propagate there
   (31 entries for one plugin).
@@ -87,8 +87,7 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
   application message `media-info` with the stream's id, `type=0` and a `mime-type` field sets that
   mime type and makes it report again; a `codec-name` field counts only if it names DTS. With
   `mime-type=audio/x-truehd` LG's reports became `truehd` about 40 ms after its first `true-hd`
-  (DTS: `unknown`, then `truehd`), with `audio/x-pcm` and `channels=6` 6-channel `pcm`
-  (2026-12-09).
+  (DTS: `unknown`, then `truehd`), with `audio/x-pcm` and `channels=6` 6-channel `pcm`.
 - LG's pipeline reports its codec when the playback starts and when it resumes (libav-connector
   sends its stored decode info again at each connect). Each report reconfigures the eARC output
   twice within about 10 ms: a mixed state first (`2,7,0,0,1` for `truehd`), then the final one
@@ -103,10 +102,10 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
   there was no pass-through stream (the element's passthrough turned off): the audio service keeps
   eARC in its pass-through mode (`2,6,0,0,0`) for it (E11). Reported as 6-channel `pcm` instead,
   eARC took 6-channel PCM (`2,1,6,0,0`), and decoded TrueHD, DTS-HD MA and DTS from a DTS CD file
-  (which the link cannot carry) were heard (E11, E12, T30; 2026-12-11).
+  (which the link cannot carry) were heard (E11, E12, T30).
 - What the receiver takes: arccontroller `getARCState` gives the TV's list (`earcCapability`, e.g.
   `AAC, PCM, DD, DD+, MAT2PCM, TrueHD`: the TV leaves DTS out) and the receiver's own SADs
-  (`advancedEarcCapability`, with DTS, DTS-HD MA and DTS:X for the S80TR).
+  (`advancedEarcCapability`, with DTS, DTS-HD MA and DTS:X for the tested soundbar).
 
 ## The sink, the DSP and the TV's decoder
 
@@ -125,20 +124,20 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
   Turned on while the sink rendered another decoder's stream (a change of track from LG's AC-3 or
   E-AC3 back to TrueHD), the sink hung: it never reached the element's stream start or caps,
   upstream stopped after about 0.9 s of data and the DSP's renderer started over every 0.35 s (T09,
-  E21, S12, every time; from the sink's disassembly, 2026-12-11).
+  E21, S12; from the sink's disassembly).
 - The kernel's media audio decoder (`/dev/lg/adec0`, ioctls with magic `'D'`: `SET_INDEX`,
   `SET_CODEC`, `GET_UID`, `START`, `STOP`, ...; `aud_kapi_decoder.h`, `aapi_media.c`) is what LG's
   `ac3_audiodec` fronts: it opens a decoder slot (two for media), sets the codec on the DSP's
   `decoderbin`, and feeds frames and reads PCM and IEC 61937 bursts back through LG's module IPC
   library (libaa: an `appsrc` and two `appsink` modules connected to the decoder in the DSP graph).
   The kernel routes eARC by the codec such a decoder reports, and gives it a real ES bypass
-  (`_is_decoder_bypass`: AC-3, E-AC3, MAT, TrueHD, AAC or DTS). The codec enum built for this TV
-  (y26 board, Dolby MS12 2.8) has MAT and TRUE_HD but no DTS (`SUPPORT_DTSX` is off since the 2025
-  boards). With no playback running, a slot set to E-AC3 and one set to MAT each got a decoder
-  module in the DSP; TRUE_HD did not ("can't find decoder!! : TRUE_HD"; 2026-12-11). The kernel's
-  close of the device closes the slot it was set to without checking who opened it, so a client
-  whose `SET_INDEX` failed must set -1 before closing.
-- The DSP's MAT decoder decodes TrueHD fed from user space (2026-12-11, a standalone test program,
+  (`_is_decoder_bypass`: AC-3, E-AC3, MAT, TrueHD, AAC or DTS). The codec enum built for the tested
+  TV (y26 board, Dolby MS12 2.8) has MAT and TRUE_HD but no DTS (`SUPPORT_DTSX` is off since the
+  2025 boards). With no playback running, a slot set to E-AC3 and one set to MAT each got a decoder
+  module in the DSP; TRUE_HD did not ("can't find decoder!! : TRUE_HD"). The kernel's close of the
+  device closes the slot it was set to without checking who opened it, so a client whose `SET_INDEX`
+  failed must set -1 before closing.
+- The DSP's MAT decoder decodes TrueHD fed from user space (a standalone test program,
   no playback): slot opened, `SET_PROC_ID` with libaa's processor id, codec 5 (MAT), an `appsrc`
   connected to decoder input 0 and `appsink`s to outputs 0 and 1, input type 10 (system), an empty
   first event, `START`, then the MAT frames (each IEC 61937 burst's payload, 61424 bytes, in the
@@ -152,41 +151,40 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
 - The MAT decoder's delay is 32 samples, the same after a flush; it decodes about five times faster
   than real time, the timestamps it gives back are all 0, and it gives 5.1 in its first six
   channels in WAV order (FL FR FC LFE SL SR), the other four empty (a clip with tone bursts at
-  known times and the 5.1 tone clip, fed through `src/lgkdec.c`; 2026-12-11).
-- TrueHD on the decoder's route (2026-12-11): the MAT frames go to the decoder of the sink's slot,
+  known times and the 5.1 tone clip, fed through `src/lgkdec.c`).
+- TrueHD on the decoder's route: the MAT frames go to the decoder of the sink's slot,
   its PCM to the sink with the caps LG's decoder element gives (`codec=20`, `acmod`, `dolby`,
   `atmos`; metadata buffers flagged 0x100000 and 0x800000 as it flags them), `pcm-multi-ch` off;
   under Pass Through the bursts go along as the ES (flag 0x200000; caps `es=true, codec-str=mat,
-  data-rate=192000`, 8 channels of 16 bit). With the digital output Auto, 12 of 12 starts of the
-  5.1 tone clip were heard, eARC `2,7,0,0,1` and the soundbar showing Dolby Atmos for an Atmos
+  data-rate=192000`, 8 channels of 16 bit). With the digital output Auto, every start of the
+  5.1 tone clip was heard, eARC `2,7,0,0,1` and the soundbar showing Dolby Atmos for an Atmos
   track (the object metadata passed on). Under Pass Through the soundbar showed Dolby Atmos and the
   kernel set the decoder's pass-through route (`update params(4 1 0 0)`, `Event BYPASSS ... 8ch
   16bit`); starts in the middle of a playback (a change of track, a change of the setting to Pass
   Through) pass through too.
-- DTS on the decoder's route (2026-12-11): after TrueHD on it (decodebin3 keeps the element for a
+- DTS on the decoder's route: after TrueHD on it (decodebin3 keeps the element for a
   change to a DTS track), the DTS link sent as the ES with silent PCM in the decoder's format
   reached the receiver as DTS and was heard (E21, S12). From the start, with the decoder opened but
   given nothing, it did not: the kernel set the decoder's route up only once it had decoded (no
-  `update params(4 1 ...)`), and the soundbar showed PCM in all 8 DTS cases tried. With one frame of
+  `update params(4 1 ...)`), and the soundbar showed PCM in every DTS case tried. With one frame of
   TrueHD silence fed first it did: DTS, DTS-HD MA and DTS:X (shown as DTS:X) from the start, in
   M2TS, after a resume and a seek; FFmpeg's decoded DTS in the decoder's format under Auto (eARC
   `2,7,0,0,1`, the soundbar on Dolby Audio), also after a change of track from TrueHD (S14) and
   under PCM (stereo). A change of the setting from Pass Through to Auto left the soundbar without
-  signal until the flushed decoder got that frame again (S16, then heard in 2 of 2). With that one
+  signal until the flushed decoder got that frame again (S16; with it, heard). With that one
   frame only, decoded DTS under Auto lost the signal about 5 s after a resume, for the rest of the
   playback (E17); with a frame of silence decoded for each 20 ms of DTS sent, it was heard in all
-  phases (2 of 2).
+  phases.
 - A change of the setting from Pass Through to Auto in the middle of a playback on the decoder's
   route changes only the caps' pass-through fields, so the sink kept its renderer, and the soundbar
   got no signal for the rest of the setting in one run of two (E23). With a new stream id the sink
-  set its renderer up again, as it does between LG's own decoders: heard in all phases in 3 runs of
-  3 (2026-12-11). A new stream id sent right after the first, before the sink had caps, left the
-  sound silent (T30, 2026-12-11).
+  set its renderer up again, as it does between LG's own decoders: heard in all phases. A new stream
+  id sent right after the first, before the sink had caps, left the sound silent (T30).
 - With the sound output on the TV speakers (`tv_speaker`; the soundbar still connected, eARC off),
   decoded on the decoder's route: DTS core, DTS-HD MA (with a pause and a seek), DTS:X and TrueHD
   Atmos were heard through the TV speakers by the TV's microphone for the whole playback, no
-  dropout or extra sound (2026-12-13).
-- At the TV's mixer (`MixerCapture`, recorded digitally, 2026-12-14): every change of audio track
+  dropout or extra sound.
+- At the TV's mixer (`MixerCapture`, recorded digitally): every change of audio track
   leaves one or two gaps of 15–65 ms within about 2 s, the change to LG's own E-AC3 decoder too
   (S14: 35 and 55 ms after it); a seek cuts the old position off abruptly and leaves the 0.3–0.4 s of
   silence of "Timing" before the new one (S10: 420 ms); five decoded starts of the TrueHD tone clip
@@ -196,10 +194,10 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
   output Auto as with Pass Through. 5.1 PCM over eARC comes only with the sink's `pcm-multi-ch`
   (LG's Netflix "directmedia" path).
 - 8-channel PCM given to LG's sink as plain PCM (no `pcm-multi-ch`, no decoder caps) reaches the
-  mixer as its front pair only: reported as 6-channel `pcm`, eARC took 6-channel PCM and of the
-  5.1 tone clips nothing was heard, of a film the front channels. Folded down to stereo and
+  mixer as its front pair only: reported as 6-channel `pcm`, eARC took 6-channel PCM and of the 5.1
+  tone clips nothing was heard, of other material only the front channels. Folded down to stereo and
   reported as 2-channel `pcm` (eARC `2,1,2,0,0`), the mixer had all five channels' tones in its two
-  (`MixerCapture`, 2026-12-11).
+  (`MixerCapture`).
 
 - An app's own `appsrc ! audiosink` on a mixer port (Kodi's approach, xbmc/xbmc#30556; a standalone
   test program, no Starfish): 8-channel 192 kHz DTS-HD MA and DTS:X bursts with caps
@@ -207,15 +205,14 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
   `2,1,8,0,0`) and as `truehd` (`2,6,0,0,0`); the TV's microphone heard a DTS:X clip in both.
   With `codec-str=dts` the soundbar did not lock, reported as `pcm` (`2,1,8,0,0`) or as `dts` (eARC
   stayed mixed). DTS core at 48 kHz in 2 channels with `codec-str=dts`, reported as `pcm`, played
-  (`2,1,2,0,0`). TrueHD Atmos (`mat`, `truehd`) showed as Dolby Atmos (2026-12-06, the DTS-HD rows
-  again 2026-12-14).
+  (`2,1,2,0,0`). TrueHD Atmos (`mat`, `truehd`) showed as Dolby Atmos.
 - What such an app gets without root: the developer-mode and native app jails mount the whole of
   `/dev/lg` read-write (and `/dev/snd`), and `/dev/lg/adec0`, `aren0` and `audio_uimc` are mode 0777.
   A native app playing through StarfishMediaAPIs' buffer feed runs LG's GStreamer pipeline in its own
   process: native-jelly's debug build, installed as a developer app (uid 6570), had
   `libgstreamer-1.0`, `libpf`, `libplayerAPIs` and LG's GStreamer plugins mapped, with no
   `starfish-media-pipeline` process, and played H.264 with E-AC3 (passed through as Dolby Audio,
-  heard) (2026-12-14).
+  heard).
 
 ## Timing
 
@@ -223,22 +220,22 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
   routing switches the link (it drops), it carries PCM until the first data of the new format
   reaches the eARC output, about 0.3 s later (the DSP's first-AU event; only then does the HAL set
   the link's compressed mode, `output.c` `_cb_output_status`), the soundbar locks on that PCM, and
-  the link drops again; the soundbar played 1.1–1.2 s after the bursts reached the sink (2026-12-09,
-  measured on the earlier route and with LG's E-AC3). The kernel driver is built into the kernel (`modules.builtin`:
+  the link drops again; the soundbar played 1.1–1.2 s after the bursts reached the sink (measured
+  on the earlier route and with LG's E-AC3). The kernel driver is built into the kernel (`modules.builtin`:
   `lg_kdriver/core/lg1k`) with module signatures enforced, so it cannot be changed on the TV;
   routing to bitstream any earlier plays bursts as noise.
 - After a seek, sound through a decoder of the TV's comes 0.32–0.42 s later than the playback
   position: LG's own E-AC3 (a tone clip, 0.32 s under Pass Through, 0.42 s under Auto) as TrueHD
   through the MAT decoder (0.35–0.42 s); the PCM routes (LG's PCM, the routes of "The earlier
   route") about 0.15 s. Not the decoder's delay (32 samples): the timing of the route LG's own
-  formats take (2026-12-11).
+  formats take.
 - A change of the setting during a playback lets the soundbar lock again more than once while the
   TV switches its output: from Pass Through to Auto on the decoder's route, three short losses of
-  signal within 1.2 s (S15, 2026-12-11).
+  signal within 1.2 s (S15).
 - At a playback speed other than 1 (HTML5 `playbackRate` 2) the TV is silent, its own formats
   included: LG's E-AC3, a TrueHD bitstream and decoded TrueHD all went silent at 2x (the soundbar
   showing PCM) and came back at 1x, the bitstream as Dolby Atmos about 1.5 s after the return,
-  with no noise (2026-12-10; the kernel routes eARC to PCM while the speed is not 1000).
+  with no noise (the kernel routes eARC to PCM while the speed is not 1000).
 
 ## Levels
 
@@ -257,8 +254,8 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
   the centre channel's share is unchanged.
 - Under WOW Orchestra the element decodes (the TV reports `tv_speaker_external_arc`): DTS core and
   TrueHD Atmos were heard by the TV's microphone, eARC `2,7,0,0,1`, the soundbar showing Dolby Audio
-  and Dolby Atmos (2026-12-14). The first `changeSoundOutput` to it after a boot did not take effect
-  (the setting stayed `external_arc` for 25 s); a second one did.
+  and Dolby Atmos. The first `changeSoundOutput` to it after a boot may not take effect (the
+  setting stays `external_arc`); a second one does.
 
 ## Crashes and hangs
 
@@ -270,31 +267,31 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
 - After such crashes the TV can end up playing nothing at all, LG's own formats included, until a
   reboot: every playback fails within a second with error code 601 and a "format error" in the
   app, after `PBNJSON ... Attempt to get array size of non-array` in the pipeline, while the media
-  server (`umediaserver`) logs `PBNJSON ... Trying to access 0 as a number` every 200 ms. Seen twice
-  on 2026-12-07: once after a series of pipeline crashes, once after a crash followed by a segfault
+  server (`umediaserver`) logs `PBNJSON ... Trying to access 0 as a number` every 200 ms. Seen after
+  a series of pipeline crashes, and after a crash followed by a segfault
   of the resource manager (`tvrm.service`, restarted by systemd) as the next playback acquired its
-  resources. Both times a `luna-send` child of a crashed pipeline (a codec report,
+  resources. In both cases a `luna-send` child of a crashed pipeline (a codec report,
   `setQualityAttribute`) was still running; whether it is the cause is not established.
 - Two caps events on LG's sink before any buffer (bitstream caps, then 1–3 ms later PCM caps)
   crashed the pipeline: the sink reopens its renderer for the second, `aren_open: can not open
   audio renderer. already opened`, and crashes in `lgao_push_first_event` →
-  `aud_module_new_output` (a null module). A race: the same sequence played in other runs
-  (2026-12-07).
+  `aud_module_new_output` (a null module). A race: the same sequence does not crash every
+  time.
 - TrueHD in HLS with fMP4 segments that hold audio and video crashed LG's adaptive streaming
   library (`libgstadaptiveng.so`) in `gst_isoff_parse_box_header` ← `gst_isoff_moof_box_parse` ←
   `gst_hlsdemux_handle_content_isobmff`, reading about 12 MB past the start of an 8 MB segment
   while walking a `trun`: about half the runs, with LG's stock demuxers too; DASH (separate audio
   and video segments, another code path) and DTS or E-AC3 in the same HLS layout did not. Jellyfin
-  did not produce this layout for this TV: its transcodes of TrueHD files used TS segments and
-  converted the audio to AC-3 or AAC (2026-12-07). The cause: "Upstream GStreamer bugs".
+  did not produce this layout for the tested TV: its transcodes of TrueHD files used TS segments and
+  converted the audio to AC-3 or AAC. The cause: "Upstream GStreamer bugs".
 - Kodi writes `Sndout EARC Outputtype` back to mixed PCM directly; once, right after such a write,
   the TV hung and was reset by its watchdog (DSP1 crash in the TV speaker path); the plugin writes
   no ALSA controls. Reading all
   controls of card 0 at once (`amixer contents`) returns uninitialised-looking values; single
   controls (`amixer -c 0 cget name=...`) read fine.
 - Reading the DSP module graph (`/proc/aaudio/dot_module_connection`) while the audio service had
-  the kernel connect modules for an eARC routing change deadlocked LG's audio driver (2026-12-10,
-  at a bitstream start): the graph is printed under the processors lock and takes each module's
+  the kernel connect modules for an eARC routing change deadlocked LG's audio driver (at a
+  bitstream start): the graph is printed under the processors lock and takes each module's
   lock inside it (`ml_show`), the connection holds a module's lock and then takes the processors
   lock (`aud_modlist_connect_inst` → `search_modimpl`). `audiooutputd`, `avmutemanager`, every
   ALSA control access and the next playbacks then blocked (load average 25 with the CPU idle)
@@ -303,13 +300,12 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
 - Reading the properties of a module outside the DSPs during a playback
   (`/proc/aaudio/processors/processor_40/appsink/*/prop`) blocked in the kernel
   (`aproc_lc_read`); the reader could be killed. The DSPs' modules (`processors/dsp*`) read at once.
-- At two boots out of four on 2026-12-08 the registry overlay's new registry vanished from /tmp
-  between its build and the bind mount (`mount: special device ... does not exist`), so the plugin
-  was not loaded for that boot. Nothing in LG's boot scripts, tmpfiles rules or the other boot
-  hooks removes it, and GStreamer does not delete registries; what does is not known. At the boot
-  of 2026-12-09 it was mounted at the first try and gone from /tmp about half a minute later; the
-  mount kept it (the registry LG reads held the plugin). The boot hook builds and mounts up to
-  three times.
+- At some boots the registry overlay's new registry vanishes from /tmp between its build and the
+  bind mount (`mount: special device ... does not exist`), so the plugin is not loaded for that
+  boot. Nothing in LG's boot scripts, tmpfiles rules or the other boot hooks removes it, and
+  GStreamer does not delete registries; what does is not known. It can also be mounted at the first
+  try and be gone from /tmp about half a minute later; the mount keeps it (the registry LG reads
+  held the plugin). The boot hook builds and mounts up to three times.
 
 ## Upstream GStreamer bugs
 
@@ -328,7 +324,7 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
   2026-12-07); no issue or fix was found. The copy built here leaves an incomplete box for the next
   chunk instead ([DEVELOPMENT.md](DEVELOPMENT.md)), which the caller already supports for data it
   cannot parse yet. With it the stream that crashed about every other playback played 17 times
-  without a crash (2026-12-07, Pass Through and Auto, one with a seek), as did HLS and DASH with
+  without a crash (Pass Through and Auto, one with a seek), as did HLS and DASH with
   DTS, E-AC3 and AAC.
 
 ### DTS stored as PCM in WAV
@@ -341,9 +337,9 @@ move the finding to "The earlier route" or "Dead ends" in the same change.
   check never runs and DTS CDs play as PCM noise; with `gst-launch-1.0 filesrc ! wavparse` it does.
   The same code is in upstream GStreamer 1.24.10 and main.
 
-## The earlier route (until 2026-12-11)
+## The earlier route
 
-Until 2026-12-11 the element sent the bitstream on the sink's PCM-bypass route, as Kodi does, and
+An earlier version of the element sent the bitstream on the sink's PCM-bypass route, as Kodi does, and
 decoded to 8-channel PCM with the sink's `pcm-multi-ch` on, as LG's directmedia player plays
 multichannel PCM. The TV's decoder's route replaced both. These findings hold for those routes and
 are why they were left.
@@ -363,20 +359,20 @@ are why they were left.
 - Failures of that route: a player that resumes at its last position (Litefin with Jellyfin)
   seeks while the sink holds its first buffer, and the bitstream went out as PCM (noise, or the
   right format shown and silence) until the `pcm-multi-ch` sequence was started over after each
-  flush (2026-12-08); at one start in about fifty the sink set up no bypass input until the caps
+  flush; at one start in about fifty the sink set up no bypass input until the caps
   were sent again; a change of track from TrueHD to DTS replayed 0.2–0.27 s of the old track as
-  eARC came back from a 40 ms change of mode, until the queued link was silenced (2026-12-09);
+  eARC came back from a 40 ms change of mode, until the queued link was silenced;
   switching to the bitstream in the middle of a playback never worked (eARC switched and the
   converter was set, but the receiver got PCM; new caps, `restart=true` and an early converter
   set-up did not help).
-- Start latency on that route (2026-12-09, from starting the test player to the first 0.3 s of a
+- Start latency on that route (from starting the test player to the first 0.3 s of a
   5.1 tone clip at the microphone): TrueHD 2.1–2.4 s (mean 2.2 s over 16 starts), LG's own E-AC3
   passthrough of the same clip 1.6–2.1 s (mean 2.0 s). About 0.9 s passed before the element got
   its caps, 0.1–0.2 s until eARC was in TrueHD mode (60–80 ms of it for the settings and receiver
   queries) and 1.1–1.2 s until the soundbar played.
 - Decoded multichannel PCM stayed silent for a whole playback at times, with the digital output
-  Auto: 9 of 40 starts of a 5.1 tone clip on 2026-12-10 (with the setting switched before each
-  start; 0 of 10 and 3 of 5 with it left on Auto; 2 of 28 on 2026-12-09). The mixer got a stereo
+  Auto: 9 of 40 starts of a 5.1 tone clip with the setting switched before each start, and also
+  with it left on Auto. The mixer got a stereo
   first event about 0.34 s after the sink's in every start and, in audible ones only, a 5.1 one
   shortly after; the eARC output takes its layout from the DSP's mixer (`lgmix_event_first`,
   relayed by `output.c` `_cb_output_status`), so it stayed at `ARC pcm 8 ch 2 acmod`. A pause and
@@ -390,10 +386,10 @@ are why they were left.
   directmedia player (`app-type=DIRECTMEDIA`, `sync=FALSE`, `nodelay=TRUE`,
   `disable-gstsync=TRUE`, 6 channels with mask 0x3f; libpf `DirectMediaPlayer::createAudioPath`)
   did not help either: 15 decoded starts each, 8 channels 1 silent, 6 channels 1 silent, DIRECTMEDIA
-  mode 8 silent (2026-12-10). Under Auto every PCM route goes through the mixer; the mixer-free
+  mode 8 silent. Under Auto every PCM route goes through the mixer; the mixer-free
   route needs the eARC output type unmixed, which the audio service writes only under Pass Through.
 - A change into decoding after LG's decoder went silent at times on that route (S12, S13, E21;
-  2026-12-10, more often with the TV's microphone recording), and S13's change from DTS back to
+  more often with the TV's microphone recording), and S13's change from DTS back to
   TrueHD was silent every time until the element gave the sink the stream start it already had for
   a new input while decoding: the sink's renderer restart for the new stream id made the mixer take the stream
   as stereo (`lgmix_event_first ... acmod 2`). In the silent ones the DSP's gain modules were
@@ -403,7 +399,7 @@ are why they were left.
   second change of audio track in a playback (also between the TV's own E-AC3 and AC-3 tracks),
   after a switch from the bitstream to PCM (5 of 7 runs) and in 2 of 10 runs of a DTS core clip
   decoded from the start; with the soundbar fixed at Standard, 6–17 dB quieter in some runs and
-  louder in others (2026-12-09). Nothing on the TV's side differed between quiet and normal runs
+  louder in others. Nothing on the TV's side differed between quiet and normal runs
   (the plugin's log, the audio service's input volume, the sink's `fade-volume`, the DSP's gain
   modules, the decoder's output level).
 - Copying LG's decoder caps (`es`, `codec-str`, ...) from another element cannot route a real ES
@@ -429,13 +425,13 @@ are why they were left.
   focus: the pipeline reports no codec and its port has to be connected by hand. Results there
   differ from apps (E-AC3 Pass Through showed PCM at the receiver); test in an app.
 
-## The soundbar (S80TR)
+## The soundbar
 
 - It reports the format it receives over LG's local control protocol (TCP 9741, AES with the fixed
   key and IV of the temescal library): `SPK_LIST_VIEW_INFO` → `s_audio_source`.
 - What it shows is not a check of the sound: a bitstream that reached it as PCM was sometimes still
   shown as DTS, and in a failing and a working resume the TV's routing
-  (`/proc/lgtv-driver/audio/sndout`) and module graph were the same (2026-12-09). Only a microphone
+  (`/proc/lgtv-driver/audio/sndout`) and module graph were the same. Only a microphone
   tells.
 - It plays `dts9624.mkv`, a synthetic DTS-HD HRA test vector (six full-scale noise frames in a
   loop), as clicks in passthrough.
@@ -444,36 +440,33 @@ are why they were left.
 
 - ALSA card 1 device 0, "WoV PDM Mic", is the only physical microphone: two channels, 8–48 kHz,
   S24/S32, raw (no echo cancelling in the kernel driver `lgsic_pdm.c`), in the TV's bottom edge.
-  Its level is very low (content at soundbar volume 5 peaks about -70 dBFS over a noise floor of
+  Its level is very low (content from the soundbar peaks about -70 dBFS over a noise floor of
   -117 dBFS, high-frequency noise dominating); judged against its own noise floor it hears the
   soundbar's multichannel output (LG's E-AC3 at +17 dB), but not stereo PCM from the soundbar, LG's
-  own included (2026-12-11).
+  own included.
 - Card 1's other capture devices are internal taps: `MixerCapture` (`hw:1,2`, S32 48 kHz; asks for
   2–8 channels but gives a stereo downmix of the TV's mixer) records decoded sound digitally (about
   -11 dBFS for the 5.1 tone clip): it tells whether the mixer got sound, not what reaches the
   soundbar, and a bitstream does not pass the mixer. `SoundEngineCapture` (`hw:1,3`) gave an I/O
-  error with nothing playing; `SpeakerFeedback` and `BluetoothCapture` are untried (2026-12-11).
+  error with nothing playing; `SpeakerFeedback` and `BluetoothCapture` are untried.
 
 ## Other
 
 - Homebrew Channel's failsafe mode: its startup script sets a flag
   (`/var/luna/preferences/webosbrew_failsafe`) before the boot hooks and clears it 10 s after them;
-  a boot that finds the flag starts a root telnet on port 23 and neither SSH nor the boot hooks,
-  and clears the flag about 15 s in. Booted so on purpose (flag set, then a reboot; 3 times on
-  2026-12-14), the TV answered ping and its control port 3001 while port 22 was closed, telnet
-  opened about 25 s after the reboot, the home screen (`com.webos.app.home`) was in the foreground
-  and lit the screen again after a single `turnOffScreen`. A reboot once the flag was gone brought a
-  normal boot with SSH.
-- The TV left without SSH on 2026-12-13 (ping and port 3001 answering, port 22 refused, the screen
-  lit) had been put into standby about 8 s after its boot hooks finished, inside that flag's window,
-  and woken about 40 s later: the failsafe mode's signature (telnet was not checked then). Standby
-  28 s to 2 minutes after a boot with the flag gone, and a wake 25–50 s later, gave a normal boot
-  with SSH 4 times out of 4 (2026-12-14). The TV stops answering ping and port 3001 about 11 s after
-  `powerOff` (reason `remoteKey`), in Active Standby.
-- The failsafe telnet's shell took command lines of about 500 characters and hung on lines of 1000
-  (2026-12-14).
-- `luna-send -n 1` printed nothing on this TV; `luna-send -i`, read until the first reply and then
-  killed, works (the test scripts do so).
+  a boot that finds the flag starts a root telnet on port 23 and neither SSH nor the boot hooks, and
+  clears the flag about 15 s in. Booted so on purpose (flag set, then a reboot), the TV answers ping
+  and its control port 3001 while port 22 is closed, telnet opens about 25 s after the reboot, and
+  the home screen (`com.webos.app.home`) is in the foreground and lights the screen again after a
+  single `turnOffScreen`. A reboot once the flag is gone brings a normal boot with SSH.
+- A standby inside that flag's window (8 s after the boot hooks finished), then a wake, can leave
+  the TV without SSH (ping and port 3001 answering, port 22 refused, the screen lit), which matches
+  the failsafe mode (telnet was not checked). Standby 28 s to 2 minutes after a boot with the flag
+  gone, and a wake 25–50 s later, gives a normal boot with SSH. The TV stops answering ping and port
+  3001 about 11 s after `powerOff` (reason `remoteKey`), in Active Standby.
+- The failsafe telnet's shell took command lines of about 500 characters and hung on lines of 1000.
+- `luna-send -n 1` printed nothing on the tested TV; `luna-send -i`, read until the first reply and
+  then killed, works (the test scripts do so).
 
 ## Related work
 

@@ -35,11 +35,11 @@ media apps do and reports what reached the receiver:
 - `SOUNDBAR=host` reads the input format an LG network soundbar reports (`tests/soundbar.py`, LG's
   local control protocol on TCP 9741): the check that the bitstream arrived, which the eARC output
   type alone does not give (it says what the TV sent); it does not tell whether the sound is right
-  (FINDINGS.md, "The soundbar (S80TR)"). `SOUNDBAR_VOL=n` sets its volume first, if it differs, and
+  (FINDINGS.md, "The soundbar"). `SOUNDBAR_VOL=n` sets its volume first, if it differs, and
   leaves it.
 - `MIC_REC=out.wav` records the room with a microphone next to the speakers (`MIC`, an ALSA capture
   device of the test machine, default `plughw:0,0`), with `MIC=tv` the TV's built-in microphone
-  (card 1 device 0 on the G6, recorded on the TV in a private mount namespace in case a boot hook
+  (card 1 device 0 on the tested TV, recorded on the TV in a private mount namespace in case a boot hook
   keeps it from LG's services with `/dev/null` over its node), or with `MIC=tvmix` the TV mixer's
   capture tap (card 1 device 2, `MixerCapture`: decoded sound as the mixer has it, digitally, with
   no room noise; a bitstream does not pass the mixer). `TVPLAY_MIC_CHECK=0` leaves the check of the
@@ -76,7 +76,7 @@ LG's own reference. Case ids: `E` the plugin's cases, `T` containers and streams
 clips.
 
 - It works out what each phase should give from the plugin's rules, sets the soundbar's volume once
-  (`--volume`, default 5; 1 without a microphone) and writes `report-earcpass.md` (the `E` and `S`
+  (`--volume`, default 5) and writes `report-earcpass.md` (the `E` and `S`
   cases) and `report-demuxers.md` (the `T` cases) into `--out` (default `build/suite`): per phase
   the plugin's mode, the format the soundbar showed and how long it took to lock, whether the
   microphone heard the expected track, and pass or fail.
@@ -123,25 +123,28 @@ to about 0.03 s; the logged time of an event can trail its effect). Per phase th
   track or setting (±0.2 s).
 
 Where the position cannot be measured (decoded PCM reaches the room weaker, the sweep with it)
-those checks are left out; level changes (bitstream against PCM) are only reported. In the test
-room FL, FR and SL arrived 33–42 dB below FC, so a track's tones count as heard on those that stand
+those checks are left out; level changes (bitstream against PCM) are only reported. A microphone can
+receive FL, FR and SL 33–42 dB below FC, so a track's tones count as heard on those that stand
 20 dB over the noise, at least two (FC and SR).
 
 ### Samples
 
-The suite's samples are in `build/samples` (names in `CASES`): 30 s clips with a video track,
-`av-truehd-atmos.mkv`/`.mp4`/`.ts`, `av-dts-core.mkv`, `av-dtshd-ma2.mkv`/`.ts`, `av-dtsx.mkv`,
-`av-eac3.mkv`, `av-eac3-atmos.mkv`, two cuts from Blu-ray discs (`real-truehd.m2ts`,
-`real-dtshd.m2ts`), and two made with `ffmpeg -c copy` from those: `av-multi.mkv` (the TrueHD,
-E-AC3 and DTS-HD MA tracks) and `av-lgmulti.mkv` (E-AC3 plus the same audio encoded as AC-3).
+The suite's samples are in `build/samples` (names in `CASES`). The repository holds none of them:
+apart from the test-signal clips, supply your own in the formats below. They are 30 s clips with a
+video track, `av-truehd-atmos.mkv`/`.mp4`/`.ts`, `av-dts-core.mkv`, `av-dtshd-ma2.mkv`/`.ts`,
+`av-dtsx.mkv`, `av-eac3.mkv`, `av-eac3-atmos.mkv`, two cuts from Blu-ray discs (`real-truehd.m2ts`
+with a TrueHD track, `real-dtshd.m2ts` with a DTS-HD MA track; each with at least two audio tracks
+and long enough for a seek to 30 s), and two made with `ffmpeg -c copy` from those: `av-multi.mkv`
+(the TrueHD, E-AC3 and DTS-HD MA tracks) and `av-lgmulti.mkv` (E-AC3 plus the same audio encoded as
+AC-3).
 
 Further samples: `lbr.mkv`/`.mp4`/`.m2ts`/`.ts` and `hls-lbr-*` (DTS Express, from the sample
 attached to FFmpeg ticket 6124), `lbr-sec.m2ts` and `eac3-sec.m2ts` (Blu-ray secondary audio: an
-M2TS with its PMT stream type changed to 0xA2 or 0xA1 and the CRC updated), `dtses.mkv`,
-`dts9624.mkv` and `hra.mkv`/`.m2ts` (DTS-ES, DTS-HD HRA at 96 kHz and at 48 kHz from FFmpeg's test
-samples and `hra-source.m2ts`; `dts9624.mkv` is a synthetic test vector, six full-scale noise frames
-in a loop), `dtscd16.wav` (DTS CD, FFmpeg's `dtswavsample16.wav` cut to 30 s), and HLS and DASH
-streams made from the other samples with `ffmpeg -c copy -f hls` (`-hls_segment_type mpegts` or
+M2TS with its PMT stream type changed to 0xA2 or 0xA1 and the CRC updated), `dtses.mkv` (DTS-ES) and
+`dts9624.mkv` (DTS-HD HRA at 96 kHz, a synthetic test vector of six full-scale noise frames in a
+loop), both from FFmpeg's test samples, `hra.mkv`/`.m2ts` (DTS-HD HRA at 48 kHz, cut from a disc
+with such a track), `dtscd16.wav` (DTS CD, FFmpeg's `dtswavsample16.wav` cut to 30 s), and HLS and
+DASH streams made from the other samples with `ffmpeg -c copy -f hls` (`-hls_segment_type mpegts` or
 `fmp4`) or `-f dash -use_timeline 1` (without the timeline the manifest gives the wrong segment
 durations and the TV refuses it), as directories `hls-<codec>-ts`, `hls-<codec>-fmp4` and
 `dash-<codec>`.

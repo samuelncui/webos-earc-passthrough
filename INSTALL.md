@@ -42,7 +42,8 @@ replaces them, or this one is installed already).
 
 ## 2. Choose: prebuilt release or your own build
 
-The release on GitHub is built for the tested TV: OLED65G6PSA, firmware 43.21.98, SDK 11.2.0. Its
+Tested on an LG OLED65G6PSA (webOS 26, SDK 11.2.0, firmware 43.21.98) with an LG S80TR soundbar on
+eARC. The release on GitHub is built for that TV's firmware. Its
 installer installs nothing on a TV whose LG files differ from that firmware's; other models
 with the same firmware may have the same files, but none has been tried. On a TV that reports
 another firmware or SDK version, build for it (step 4). Why it matters: KNOWN_ISSUES.md,

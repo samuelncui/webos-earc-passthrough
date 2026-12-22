@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Bring the TV up with SSH and its screen off (it is an OLED), put it back into standby as its
-# remote's power key does, or restart it:
+# Bring the TV up with SSH and its screen off (against OLED burn-in), put it back into standby as
+# its remote's power key does, or restart it:
 #   TV_HOST=tv TV_MAC=aa:bb:cc:dd:ee:ff tests/tv-power.sh wake
 #   TV_HOST=tv tests/tv-power.sh standby | reboot
 # wake works from whatever the TV is doing: off (Wake-on-LAN; needs "Turn on via Wi-Fi" or LAN in the

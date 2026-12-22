@@ -1547,10 +1547,10 @@ sink_event (GstPad * pad, GstObject * parent, GstEvent * event)
        * DTS tracks) decodes to PCM again (FFmpeg's, or the TV decoder's before), and a new stream id
        * made it restart the renderer about a second later ("Restart renderer - audio track
        * changed"), after the codec report and the eARC routing update of the change, and the
-       * output stayed silent for the rest of the playback (suite case S13, every time). So the
+       * output stayed silent for the rest of the playback (suite case S13). So the
        * sink gets its own stream start again, which it ignores. Not when this element comes in
        * after another decoder: the sink reopens its renderer for the caps then, and without the
-       * restart a second later the sound stayed silent in one sequence (S12, every time). */
+       * restart a second later the sound stayed silent in one sequence (S12). */
       if ((self->dctx || self->kmode) && !self->bitstream && self->sink_pad) {
         GstEvent *cur = gst_pad_get_sticky_event (self->sink_pad, GST_EVENT_STREAM_START, 0);
         if (cur) {

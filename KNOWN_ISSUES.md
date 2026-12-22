@@ -11,8 +11,8 @@ and record in FINDINGS.md what it taught about the platform, if anything.
 
 ## Compatibility
 
-- **Tested on one TV only**: an LG OLED65G6PSA, webOS 26 (SDK 11.2.0), firmware 43.21.98, with an
-  LG S80TR soundbar on eARC. Other models, firmware and receivers are untested.
+- **Tested on** an LG OLED65G6PSA, webOS 26 (SDK 11.2.0), firmware 43.21.98, with an LG S80TR
+  soundbar on eARC. Other models, firmware and receivers are untested.
 - **The prebuilt release fits that firmware only.** It replaces eight of LG's GStreamer plugins and
   one library with copies built from LG's source for 43.21.98, and the plugin is linked against
   that TV's libraries. On a TV whose LG files differ from that firmware's, the installer
@@ -57,18 +57,18 @@ The TV behaves so for its own formats as well, or cannot do more; the plugin can
 ## Defects seen in tests
 
 - **A short gap in the sound after a change of track to decoded DTS** (S14, digital output Auto):
-  recorded digitally at the TV's mixer (`MIC=tvmix`, 2026-12-14), every change of track has one or
+  recorded digitally at the TV's mixer (`MIC=tvmix`), every change of track has one or
   two gaps of 15–65 ms within about 2 s, also the change to LG's own E-AC3, so most of it is the
   TV's (FINDINGS.md, "The sink, the DSP and the TV's decoder"). The change from TrueHD to decoded
   DTS has one more, 45 ms about 3 s in, where the sound had run about 0.23 s behind and catches up:
   that one is the plugin's. Not looked into.
-- **Brief extra sounds the microphone caught** (S10, S05, S13; 2026-12-11) are not in the TV's
+- **Brief extra sounds the microphone caught** (S10, S05, S13) are not in the TV's
   mixer output: S05 recorded there was clean, and S10 showed only the cut at its seek (the old
   position stops abruptly, then the known 0.3–0.4 s of silence). So they arise after the mixer (the
   Dolby MAT the TV sends, the soundbar locking on it) or are the microphone's noise; an external
   microphone would tell which.
-- **A 0.2 s broadband burst** about 12 s into DTS over DASH (T35, once before 2026-12-11); not heard
-  again in the three runs since. The element logs input discontinuities and timestamp jumps, which
+- **A 0.2 s broadband burst** about 12 s into DTS over DASH (T35), seen once and not
+  reproduced. The element logs input discontinuities and timestamp jumps, which
   would show whether the input caused it if it comes back.
 
 ## Not verified
@@ -79,8 +79,8 @@ The TV behaves so for its own formats as well, or cannot do more; the plugin can
   history (or needs a test user).
 - **The level of decoded sound at the soundbar**: on the earlier route decoded sound came 6–17 dB
   quieter in some runs and louder in others (FINDINGS.md, "The earlier route"). On the TV decoder's
-  route the TV's mixer has the same level at every start (five starts of TrueHD under Auto,
-  2026-12-14); whether the soundbar's output varies needs an external microphone.
+  route the TV's mixer has the same level at every start (TrueHD under Auto);
+  whether the soundbar's output varies needs an external microphone.
 - **The TV with no soundbar connected**: decoding to the TV speakers was verified with the soundbar
   connected and the sound output set to the TV speakers, not with it unplugged (which needs someone
   at the TV; switching the soundbar off remotely would not be the same case).
@@ -91,14 +91,13 @@ The TV behaves so for its own formats as well, or cannot do more; the plugin can
 
 ## Gaps in the testing
 
-- **The TV's microphone is the only one usable remotely, and it is weak**: it hears real content
-  late or not at all in some containers (M2TS, MP4, AVI and VOB DTS clips heard 8–20 s late while
-  the soundbar showed DTS; T16's resume fails this way), never hears stereo PCM from the soundbar
-  (S03 and S11, LG's own PCM, always fail), and a short last phase gives it too few windows to
-  judge. Recording with it also changes what is tested: on the earlier route a change into
-  decoding after LG's decoder went silent more often with it running (S12 3 of 5 against 1 of 4,
-  2026-12-10). Rerun the full suite with a microphone next to the soundbar. Decoded sound can be
-  checked digitally at the TV's mixer instead (`MIC=tvmix`, TESTING.md); bitstreams, and what the
-  soundbar makes of any input, still need a microphone.
+- **The TV's built-in microphone is weak**: it hears real content late or not at all in some
+  containers (M2TS, MP4, AVI and VOB DTS clips heard 8–20 s late while the soundbar showed DTS;
+  T16's resume fails this way), never hears stereo PCM from the soundbar (S03 and S11, LG's own PCM,
+  always fail), and a short last phase gives it too few windows to judge. Recording with it also
+  changes what is tested: on the earlier route a change into decoding after LG's decoder went silent
+  more often with it running (S12). Rerun the full suite with a microphone next to the soundbar.
+  Decoded sound can be checked digitally at the TV's mixer instead (`MIC=tvmix`, TESTING.md);
+  bitstreams, and what the soundbar makes of any input, still need a microphone.
 - `dts9624.mkv` (E35) is a synthetic noise loop: correlation cannot match it, so it is listed in the
   report and not counted.

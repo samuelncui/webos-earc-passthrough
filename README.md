@@ -5,8 +5,8 @@ Express) for apps on **rooted LG webOS TVs**, such as Jellyfin through Litefin. 
 these audio formats itself: without this plugin such tracks stay silent or the server has to
 transcode them. It replaces [webos-lghd](https://github.com/File48/webos-lghd), which only decodes.
 
-**Status**: tested on one TV, an LG OLED65G6PSA (webOS 26, firmware 43.21.98) with an LG S80TR
-soundbar on eARC. The prebuilt release is for that firmware; on another TV, build it for yours.
+**Status**: Tested on an LG OLED65G6PSA (webOS 26, firmware 43.21.98) with an LG S80TR soundbar on
+eARC. The prebuilt release is for that firmware; on another TV, build it for yours.
 Limits and open problems: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ## How it plays
@@ -20,8 +20,8 @@ Limits and open problems: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
   A receiver that does not take the format gets 5.1 PCM.
 - Playback controls, A/V sync, pause, seek and changes of audio track work as usual. A change of
   the sound settings during a playback takes effect at once, both ways.
-- The soundbar takes a moment to lock on the format: the S80TR one to three seconds at the start
-  and about a second after a pause or seek.
+- The soundbar takes a moment to lock on the format: on the tested one, one to three seconds at
+  the start and about a second after a pause or seek.
 - Formats: TrueHD and DTS in MKV, MP4/MOV, TS and Blu-ray M2TS (also the disc's secondary audio
   tracks, such as commentaries), and in HLS and DASH streams; DTS also in AVI, VOB/MPG, WAV (DTS CDs
   too), ASF and bare `.dts` files. Which DTS is always decoded and what is not supported:
@@ -53,7 +53,7 @@ upgrade:
 - `EARCPASS_TV_DECODER=0`: do not use the TV's own decoder: no passthrough, the plugin decodes to
   stereo PCM itself. For a TV whose decoder the plugin cannot use (the log says so).
 - `EARCPASS_SWAP_CLFE=1`: swap centre and LFE in decoded PCM, for models that mix them up (not
-  needed on the G6).
+  needed on the tested TV).
 
 ## Troubleshooting
 

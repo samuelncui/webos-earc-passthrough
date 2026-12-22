@@ -24,8 +24,8 @@ tests/suite.py names them):
   that is STEADY dB over the floor (the carrier is usable); it is present above
   max(floor + PRESENT, steady - BELOW);
 - a group is heard where GROUP_MIN of its carriers are present, or all usable ones when fewer (at
-  least two: in the room FL, FR and SL can stay below that), for MIN_HEARD s or more; a group does
-  not start or stop within residual noise of NOTE dB (it lifts every carrier);
+  least two: at the microphone FL, FR and SL can stay below that), for MIN_HEARD s or more; a group
+  does not start or stop within residual noise of NOTE dB (it lifts every carrier);
 - where a group is heard, the pilot's frequency (PILOT_WIN s window, zero-padded FFT, parabolic
   interpolation) gives the position; d = position - recording time; a stretch is a span of one
   group with d within +-SAME s; a gap in the group's sound ends a stretch when it holds an event,
@@ -255,8 +255,8 @@ def analyse(path, groups, tracks, lfe, use_pilot, events, phases):
     phase = np.searchsorted(events, t, side="right")  # 0: before the first event
     # steady level per phase: a group's carriers over the frames where the group sounds (two of
     # them STEADY dB over their floor: one alone may be the room's rumble), kept where it is STEADY
-    # dB over the floor; the LFE's over its own such frames. Some carriers stay below that in the
-    # room (build/probe/sig: FL, FR, SL 33-42 dB below FC): a group is then heard on fewer than
+    # dB over the floor; the LFE's over its own such frames. Some carriers can stay below that at
+    # the microphone (FL, FR, SL 33-42 dB below FC): a group is then heard on fewer than
     # GROUP_MIN, and at least 2, usable carriers.
     steady = np.full((len(events) + 1, len(freqs)), np.nan)
     for i in range(len(events) + 1):

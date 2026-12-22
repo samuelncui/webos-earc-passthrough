@@ -68,8 +68,8 @@ MATCH = 0.3  # heard from this correlation on (silence stays below 0.1)
 FOLLOW = 0.12  # or from this one, when the next or previous window matches the same track 0.5 s on
 SAME = 0.1  # s: windows whose offsets differ by less belong to the same stretch
 FRAME = 0.01  # s
-EXTRA = 20.0  # dB over the aligned track in every band of EXTRA_BANDS (2026-12-08 recordings: the
-# content's own sound up to 15 dB, a 0.3 s noise burst at a change of track 29 dB)
+EXTRA = 20.0  # dB over the aligned track in every band of EXTRA_BANDS (in room recordings the
+# content's own sound reaches 15 dB, a 0.3 s noise burst at a change of track 29 dB)
 DECAY = 1.0  # dB per frame (100 dB/s): the room's reverberation after a sound
 SLACK = 3  # frames: alignment tolerance
 DROP = 0.3  # s
