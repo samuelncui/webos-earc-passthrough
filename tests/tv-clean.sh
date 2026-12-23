@@ -15,8 +15,7 @@ p=$!
 sleep 3
 kill $p 2>/dev/null
 grep -q "\"returnValue\":true\|REMOVED\|not installed\|no such" $f && echo "test player removed" || head -c 200 $f
-rm -rf $f /tmp/tvplay* /tmp/tv-app.py /tmp/tv-app.ipk \
-	/tmp/libgstearcpass.so.new
+rm -rf $f /tmp/tvplay* /tmp/tv-app.py /tmp/tv-app.ipk
 ls -d /media/developer/apps/usr/palm/applications/org.earcpass.testplayer 2>/dev/null &&
 	echo "test player still installed" || echo "clean"
 '
