@@ -8,7 +8,8 @@
 # TVPLAY_PAUSED=1 the file is only loaded until a play step, as while a player buffers.
 # With MIC_REC=out.wav it also records the room with an ALSA capture device MIC (default
 # plughw:0,0) next to the speakers, with MIC=tv the TV's built-in microphone or with MIC=tvmix the
-# TV mixer's capture tap (decoded sound only, digitally), and finds with
+# TV mixer's capture tap (decoded sound only, digitally; TV_CAPTURE=CARD,DEVICE names the TV's
+# capture device instead of finding it), and finds with
 # tests/mic.py when which audio track of SAMPLE was heard (out.json). GAINS=1 also records the
 # DSP's gain modules during the playback. With SOUNDBAR=host (an LG network soundbar) it prints
 # the input format the soundbar reports, and with SOUNDBAR_VOL=n it sets that soundbar volume first
@@ -113,20 +114,31 @@ screen_guard=1
 sleep 0.2
 
 rec=
+if [[ -n ${MIC_REC:-} && ($mic == tv || $mic == tvmix) ]]; then
+	# the TV's built-in microphone, or with MIC=tvmix the TV mixer's capture tap (the decoded
+	# sound as the mixer has it, digitally): TV_CAPTURE=CARD,DEVICE, or else the one capture
+	# device of that name in the TV's /proc/asound/pcm. A boot hook may keep the microphone from
+	# LG's services with /dev/null bind-mounted over its node: undone here only in the
+	# recording's own mount namespace.
+	name="WoV PDM Mic"
+	[[ $mic == tvmix ]] && name=MixerCapture
+	capture=${TV_CAPTURE:-}
+	if [[ -z $capture ]]; then
+		# card,device of each match (several do not pass the check below)
+		found=$(tv "sed -n 's/^\([0-9]*\)-\([0-9]*\): $name .*capture.*/\1,\2/p' /proc/asound/pcm")
+		[[ $found =~ ^[0-9]+,[0-9]+$ ]] ||
+			{ echo "not one capture device named $name on the TV: set TV_CAPTURE=CARD,DEVICE" >&2; exit 1; }
+		capture="$((10#${found%,*})),$((10#${found#*,}))"
+	fi
+fi
 if [[ -n ${MIC_REC:-} ]]; then
 	echo "mic recording from $(date +%s.%3N)"
 	if [[ $mic == tv || $mic == tvmix ]]; then
-		# the TV's built-in microphone (card 1 device 0 on the G6), or with MIC=tvmix the TV mixer's
-		# capture tap (MixerCapture, device 2: the decoded sound as the mixer has it, digitally). A
-		# boot hook may keep the microphone from LG's services with /dev/null bind-mounted over its
-		# node: undone here only in the recording's own mount namespace.
-		dev=0
-		[[ $mic == tvmix ]] && dev=2
 		# Its own SSH connection, not the shared one: a recording left in a shared session blocks
 		# on its output and keeps the device busy. Its pid (the same through the execs) stops it
 		# with the playback: the device is free for the next run at once.
 		timeout $((secs + 40)) ssh -n -o BatchMode=yes "root@$host" "echo \$\$ >/tmp/tvplay-mic.pid; exec unshare -m \
-			--propagation private sh -c 'umount /dev/snd/pcmC1D0c 2>/dev/null; exec arecord -q -D hw:1,$dev -f S32_LE \
+			--propagation private sh -c 'umount /dev/snd/pcmC${capture%,*}D${capture#*,}c 2>/dev/null; exec arecord -q -D hw:$capture -f S32_LE \
 			-r 48000 -c 2 -d $((secs + 30)) -t wav'" >"$MIC_REC" 9>&- &
 	else
 		timeout $((secs + 40)) ffmpeg -hide_banner -nostats -loglevel error -f alsa -sample_rate 48000 -channels 2 \

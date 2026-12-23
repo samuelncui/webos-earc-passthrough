@@ -39,10 +39,11 @@ media apps do and reports what reached the receiver:
   leaves it.
 - `MIC_REC=out.wav` records the room with a microphone next to the speakers (`MIC`, an ALSA capture
   device of the test machine, default `plughw:0,0`), with `MIC=tv` the TV's built-in microphone
-  (card 1 device 0 on the tested TV, recorded on the TV in a private mount namespace in case a boot hook
-  keeps it from LG's services with `/dev/null` over its node), or with `MIC=tvmix` the TV mixer's
-  capture tap (card 1 device 2, `MixerCapture`: decoded sound as the mixer has it, digitally, with
-  no room noise; a bitstream does not pass the mixer). `TVPLAY_MIC_CHECK=0` leaves the check of the
+  (recorded on the TV in a private mount namespace in case a boot hook keeps it from LG's services
+  with `/dev/null` over its node), or with `MIC=tvmix` the TV mixer's capture tap (decoded sound as
+  the mixer has it, digitally, with no room noise; a bitstream does not pass the mixer). The device
+  is the one `/proc/asound/pcm` on the TV names `WoV PDM Mic` or `MixerCapture`; where not exactly
+  one has that name, `TV_CAPTURE=CARD,DEVICE` names it. `TVPLAY_MIC_CHECK=0` leaves the check of the
   recording to the caller.
 
 ## What was heard: `tests/mic.py`
