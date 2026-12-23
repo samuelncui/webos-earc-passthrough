@@ -89,8 +89,8 @@ clips.
   from its start on, on a dropout after its settling time, or when the content is not heard within
   `HEARD_WITHIN` (4 s) of its start. `--report-only` writes the reports again from the logs.
 - Synthetic test vectors (`SYNTHETIC`: `dts9624.mkv`) are listed separately and not counted.
-- It records the TV's model, firmware and SDK version and the installed plugin's SHA-256 with each
-  run (`env.json`).
+- It records the TV's model, firmware and SDK version, the soundbar's model and the installed
+  plugin's SHA-256 with each run (`env.json`).
 
 ### Test-signal clips
 

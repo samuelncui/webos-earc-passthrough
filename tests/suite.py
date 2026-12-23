@@ -848,7 +848,7 @@ def report(plugin, results, env, path):
     L.append(f"# 测试报告：{title}\n")
     L.append(f"- 时间：{env['date']}；结果：**{ok}/{len(counted)} 通过**" +
              (f"（另有合成测试信号 {len(synthetic)} 项不计入，见“合成测试信号”）" if synthetic else ""))
-    L.append(f"- 电视：{env['tv']}；回音壁：LG S80TR（eARC），音量 {env['volume']}；mic：{env['mic']}{'' if env['mic'] == '无' else '，放在音箱前'}")
+    L.append(f"- 电视：{env['tv']}；回音壁：{env['soundbar']}（eARC），音量 {env['volume']}；mic：{env['mic']}")
     L.append(f"- 插件：{env['plugins']}")
     L.append("- 方法：tests/suite.py 逐项用 tests/tv-play.sh 在测试播放器（应用窗口里的 HTML5 video，和 Jellyfin 网页客户端"
              "同样的播放方式）里播放，屏幕关闭；回音壁显示由它的网络协议读取（tests/soundbar.py），插件模式取自 "
@@ -1013,8 +1013,10 @@ def main():
                   "luna-send -i luna://com.webos.service.tv.systemproperty/getSystemInfo "
                   "'{\"keys\":[\"modelName\",\"firmwareVersion\",\"sdkVersion\"]}' >$f 2>&1 & p=$!; "
                   "sleep 1.5; kill $p; sleep 0.2; kill -9 $p 2>/dev/null; head -c 300 $f; rm -f $f")
+        soundbar = subprocess.run([sys.executable, "-I", str(HERE / "soundbar.py"), args.soundbar, "--model"],
+                                  capture_output=True, text=True).stdout.strip()
         (out / "env.json").write_text(json.dumps({"date": time.strftime("%Y-%m-%d %H:%M"), "info": info,
-                                                  "volume": args.volume, "mic": args.mic}))
+                                                  "soundbar": soundbar, "volume": args.volume, "mic": args.mic}))
     envj = json.loads((out / "env.json").read_text())
     shas = re.findall(r"([0-9a-f]{64})\s+\S*/(libgst\w+\.so)", envj["info"])
     model = re.search(r'"modelName":"([^"]*)"', envj["info"])
@@ -1022,6 +1024,7 @@ def main():
     sdk = re.search(r'"sdkVersion":"([^"]*)"', envj["info"])
     env = {"date": envj["date"], "volume": envj["volume"],
            "mic": {"tv": "电视内置麦克风（WoV PDM Mic）"}.get(envj["mic"]) or envj["mic"] or "无",
+           "soundbar": f"LG {envj['soundbar']}" if envj.get("soundbar") else "未知型号",
            "tv": f"LG {model[1] if model else '?'}，固件 {fw[1] if fw else '?'}，webOS SDK {sdk[1] if sdk else '?'}",
            "plugins": "；".join(f"{n} sha256 {h[:12]}…" for h, n in shas)}
     cases = []

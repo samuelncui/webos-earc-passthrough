@@ -7,6 +7,7 @@
     tests/soundbar.py HOST --volume [N]       print the volume, then set it to N
     tests/soundbar.py HOST --eq [N]           print the sound mode, then set it to N (0 Standard,
                                               19 AI Sound Pro: temescal's numbering)
+    tests/soundbar.py HOST --model            print the soundbar's model (empty: it gave none)
 
 Each message is {"cmd": "get", "msg": MSG}; replies are printed as JSON. --watch polls the
 format of the audio the soundbar receives (s_audio_source of SPK_LIST_VIEW_INFO, e.g. "PCM",
@@ -90,6 +91,15 @@ def volume(sock):
     return None
 
 
+def model(sock):
+    send(sock, "PRODUCT_INFO")
+    for r in replies(sock, 1):
+        name = (r.get("data") or {}).get("s_model_name")
+        if name:
+            return name
+    return None
+
+
 def watch(sock, seconds):
     last, end = None, time.time() + seconds
     while time.time() < end:
@@ -109,6 +119,8 @@ def main():
     sock = socket.create_connection((host, 9741), timeout=5)
     if len(sys.argv) > 3 and sys.argv[2] == "--watch":
         watch(sock, float(sys.argv[3]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "--model":
+        print(model(sock) or "")
     elif len(sys.argv) > 2 and sys.argv[2] == "--volume":
         print(volume(sock))
         if len(sys.argv) > 3:
