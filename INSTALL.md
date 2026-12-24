@@ -121,19 +121,20 @@ SSH; eARC Support is set in the TV's menu:
 
 ```sh
 ssh $TV 'for c in "luna://com.webos.service.apiadapter/audio/changeSoundOutput {\"output\":\"external_arc\"}" \
-  "luna://com.webos.settingsservice/setSystemSettings {\"category\":\"sound\",\"settings\":{\"soundOutputDigital\":\"passThrough\"}}"; do
+  "luna://com.webos.settingsservice/setSystemSettings {\"category\":\"sound\",\"dimension\":{\"audioInput\":\"media\"},\"settings\":{\"soundOutputDigital\":\"passThrough\"}}"; do
   luna-send -i ${c% *} "${c#* }" & p=$!; sleep 2; kill $p; echo; done'
 ```
 
-The sound output call may print nothing; read the settings back:
+The digital output call must answer `"returnValue":true`; its reading is no check, because it does not
+tell the mode in effect (FINDINGS.md, "Other"). The sound output call may print nothing; read it back:
 
 ```sh
 ssh $TV 'f=/tmp/sound.$$; luna-send -i luna://com.webos.settingsservice/getSystemSettings \
-  "{\"category\":\"sound\",\"keys\":[\"soundOutput\",\"soundOutputDigital\"]}" >$f 2>&1 & p=$!
+  "{\"category\":\"sound\",\"keys\":[\"soundOutput\"]}" >$f 2>&1 & p=$!
 sleep 2; kill $p; cat $f; rm -f $f'
 ```
 
-Expect `"soundOutput":"external_arc"` and `"soundOutputDigital":"passThrough"`.
+Expect `"soundOutput":"external_arc"`.
 
 Then play a file with a TrueHD or DTS track in the app and read the plugin's log:
 

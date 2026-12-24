@@ -465,6 +465,13 @@ are why they were left.
   gone, and a wake 25–50 s later, gives a normal boot with SSH. The TV stops answering ping and port
   3001 about 11 s after `powerOff` (reason `remoteKey`), in Active Standby.
 - The failsafe telnet's shell took command lines of about 500 characters and hung on lines of 1000.
+- Digital Sound Output (`soundOutputDigital`) is stored per audio input: its dimension is
+  `audioInput`, apps play on `media`, and a call without a dimension goes to whichever input is
+  current. What it reads is not the mode in effect. After every wake each input reads Auto, while
+  the mode last written to `media` stays in effect across a standby. A write after the first
+  playback since the wake takes effect and is answered with success, but the reading stays. Writes to
+  other inputs do not change what apps play. Whether the TV's own menu sets the mode in effect or
+  only the reading was not tested.
 - `luna-send -n 1` printed nothing on the tested TV; `luna-send -i`, read until the first reply and
   then killed, works (the test scripts do so).
 

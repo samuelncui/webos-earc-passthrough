@@ -18,13 +18,19 @@ media apps do and reports what reached the receiver:
   TV (with byte ranges), launches it and follows `TVPLAY_STEPS` (e.g.
   `wait:8,pause:3,play:5,seek:20000,wait:6`, or `track:N` to change the audio track). With
   `TVPLAY_PAUSED=1` it only loads the file until a `play` step, as a player does while it buffers.
-- The script sets the sound output (`OUT`, default `external_arc`) and digital output
-  (`OUT_DIGITAL`, default `passThrough`) when they differ, and puts them back afterwards. It does
-  not set them again when they are already so, as real use does not between playbacks
-  (`TVPLAY_REAPPLY=1` does). In a series of runs `TVPLAY_KEEP=1` leaves each run's settings and the
-  shared SSH connection for the next run, and the caller puts the settings back at its end
-  (`tests/suite.py` does): changing a setting between runs costs seconds and changes what is
-  tested. Launching the player lights the screen: the screen guard (below) keeps it off during the
+- The script sets the sound output (`OUT`, default `external_arc`) when it differs. The digital
+  output is the user's setting: it stays as it is unless `OUT_DIGITAL` or a `digital:` step names a
+  mode. Both are put back afterwards. In a series the script does not set them again when they are
+  already so, as real use does not between playbacks (`TVPLAY_REAPPLY=1` does). In a series of runs
+  `TVPLAY_KEEP=1` leaves each run's settings and the shared SSH connection for the next run, and the
+  caller puts the settings back at its end (`tests/suite.py` does): changing a setting between runs
+  costs seconds and changes what is tested.
+- `tests/tv-digital.sh`, run on the TV, is the one place that writes the digital output, and only
+  for the input `media`. It restores the mode in `DIGITAL_RESTORE`; set that to the mode you use.
+  Without it the reading from before the test is written back, and after a standby that reading is
+  Auto whatever the mode in effect (FINDINGS.md, "Other"): the TV may then no longer
+  pass bitstreams through.
+- Launching the player lights the screen: the screen guard (below) keeps it off during the
   playback, and the script turns it off at the end. The sample stays on the TV for the next run,
   and the soundbar watch and the recording stop with the player: a run takes the playback and
   about 3 s.

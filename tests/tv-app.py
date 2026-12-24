@@ -12,7 +12,7 @@ from its index.m3u8 or index.mpd), launches the player on it, then waits
 SECONDS or follows TVPLAY_STEPS="wait:10,pause:3,play:5,seek:20000,track:1,wait:8" (pause/play
 then wait the given seconds; seek to milliseconds, switch the audio track or set the playback
 speed (rate:2), then wait 1 s;
-digital:auto|pcm|passThrough sets the digital sound output, which takes 1 s).
+digital:auto|pcm|passThrough sets the digital sound output with tests/tv-digital.sh).
 TVPLAY_PAUSED=1 only loads the file, as a player does while it buffers; a play step starts it.
 Prints the player's status reports, then closes it.
 """
@@ -199,8 +199,7 @@ if steps:
         what, _, arg = step.partition(":")
         print(f"step +{time.time() - started:5.1f}s {step}", flush=True)
         if what == "digital":
-            call("luna://com.webos.settingsservice/setSystemSettings",
-                 {"category": "sound", "settings": {"soundOutputDigital": arg}}, 1)
+            subprocess.run(["sh", "/tmp/tvplay-digital.sh", "set", arg])
         elif what in ("pause", "play"):
             command({"cmd": what})
             time.sleep(float(arg or 0))

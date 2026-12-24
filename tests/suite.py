@@ -25,6 +25,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from signal import SIGHUP, SIGTERM, signal as on_signal
 
 import numpy as np
 from scipy import signal
@@ -351,21 +352,20 @@ def luna(host, url, body):
     return tv(host, LUNA.format(url=url, body=json.dumps(body)))
 
 
-def sound_settings(host):
+def sound_output(host):
     r = luna(host, "luna://com.webos.settingsservice/getSystemSettings",
-             {"category": "sound", "keys": ["soundOutput", "soundOutputDigital"]})
-    o, d = re.search(r'"soundOutput":"([^"]*)"', r), re.search(r'"soundOutputDigital":"([^"]*)"', r)
-    return (o[1] if o else None, d[1] if d else None)
+             {"category": "sound", "keys": ["soundOutput"]})
+    o = re.search(r'"soundOutput":"([^"]*)"', r)
+    return o[1] if o else None
 
 
 def put_back(host, before):
-    """the sound settings as they were before the cases (tests/tv-play.sh leaves each case's)"""
-    now = sound_settings(host)
-    if before[0] and now[0] != before[0]:
-        luna(host, "luna://com.webos.service.apiadapter/audio/changeSoundOutput", {"output": before[0]})
-    if before[1] and now[1] != before[1]:
-        luna(host, "luna://com.webos.settingsservice/setSystemSettings",
-             {"category": "sound", "settings": {"soundOutputDigital": before[1]}})
+    """the sound settings after the cases (tests/tv-play.sh leaves each case's): the sound output
+    from before, the digital output as tests/tv-digital.sh restores it"""
+    print(tv(host, f"[ ! -f /tmp/tvplay-digital ] || sh /tmp/tvplay-digital.sh restore "
+                   f"{os.environ.get('DIGITAL_RESTORE', '')} 2>&1"), end="", flush=True)
+    if before and sound_output(host) != before:
+        luna(host, "luna://com.webos.service.apiadapter/audio/changeSoundOutput", {"output": before})
 
 
 CRASHES = "ls -l /var/spool/faultmanager/crash/ 2>/dev/null; cat /tmp/crash_component 2>/dev/null"
@@ -1004,7 +1004,9 @@ def main():
     if not args.report_only:
         subprocess.run([sys.executable, "-I", str(HERE / "soundbar.py"), args.soundbar, "--volume",
                         str(args.volume)], check=True, stdout=subprocess.DEVNULL)
-        before = sound_settings(args.tv)
+        before = sound_output(args.tv)
+        for s in (SIGTERM, SIGHUP):  # stopped from outside: still put back
+            on_signal(s, lambda *_: sys.exit(1))
         try:
             run_cases(cases, args, out)
         finally:

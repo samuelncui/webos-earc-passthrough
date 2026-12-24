@@ -37,9 +37,9 @@ updating and uninstalling. A coding agent can follow it for you.
 On the TV, in the sound settings:
 
 - **Sound Out**: the eARC soundbar or receiver only (not together with the TV speakers).
-- **Digital Sound Output**: **Pass Through**. This is LG's default after every boot, and the TV's
-  own Dolby formats (Dolby Digital, Dolby Digital Plus) pass through with it as well. With Auto the
-  TV decodes and converts to Dolby MAT itself, TrueHD and DTS included.
+- **Digital Sound Output**: **Pass Through**. The TV's own Dolby formats (Dolby Digital, Dolby
+  Digital Plus) pass through with it as well. With Auto the TV decodes and converts to Dolby MAT
+  itself, TrueHD and DTS included.
 - **eARC Support**: on.
 
 In the app, let TrueHD and DTS play directly. In Litefin, set TrueHD and DTS to enabled.

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # On-TV check: play SAMPLE in the test player app (tests/player, driven by tests/tv-app.py: an
 # app window with an HTML5 video element, as media apps play) through the TV's own media pipeline,
-# with sound output OUT (default external_arc) and digital output OUT_DIGITAL (default
-# passThrough), screen off; then print the eARC state, the audio service's codec reports and the
-# plugin log. TVPLAY_STEPS="wait:8,pause:3,play:5,seek:20000,wait:6" pauses and seeks; with
+# with sound output OUT (default external_arc) and, only if OUT_DIGITAL names one (auto, pcm,
+# passThrough), that digital output, screen off; then print the eARC state, the audio service's
+# codec reports and the plugin log. TVPLAY_STEPS="wait:8,pause:3,play:5,seek:20000,wait:6" pauses and seeks; with
 # TVPLAY_PAUSED=1 the file is only loaded until a play step, as while a player buffers.
 # With MIC_REC=out.wav it also records the room with an ALSA capture device MIC (default
 # plughw:0,0) next to the speakers, with MIC=tv the TV's built-in microphone or with MIC=tvmix the
@@ -16,17 +16,19 @@
 # (and leaves it). A directory as SAMPLE is an HLS or DASH stream (its index.m3u8 or index.mpd and
 # segments).
 #   TV_HOST=tv tests/tv-play.sh SAMPLE.mkv [SECONDS]
-# Restores the sound output and digital output afterwards if it changed them (not with
-# TVPLAY_KEEP=1: a series of runs, whose caller puts them back at its end). One SSH connection
-# serves the whole run, the last sample stays on the TV for the next run, and LG's settings and the
-# soundbar's volume are changed only when they differ: most of a run is the playback itself.
+# Restores the sound output and digital output afterwards if it changed them, the digital output to
+# DIGITAL_RESTORE or else to its reading from before (not with TVPLAY_KEEP=1: a series of runs,
+# whose caller puts them back at its end; tests/tv-digital.sh). One SSH connection
+# serves the whole run, the last sample stays on the TV for the next run, and LG's sound output and
+# the soundbar's volume are changed only when they differ, the digital output only when the tests did
+# not write the same mode last: most of a run is the playback itself.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 sample=${1:?usage: tv-play.sh SAMPLE.mkv [SECONDS]}
 secs=${2:-15}
 host=${TV_HOST:?set TV_HOST}
 out=${OUT:-external_arc}
-dig=${OUT_DIGITAL:-passThrough}
+dig=${OUT_DIGITAL:-}
 mic=${MIC:-plughw:0,0}
 # one test at a time per TV: a second run waits for the first
 exec 9>"/tmp/tv-play-$host.lock"
@@ -38,33 +40,36 @@ tv() { ssh "${SSHO[@]}" "root@$host" "$@" 9>&-; }
 luna() { tv "f=/tmp/tvplay.\$\$; luna-send -i '$1' '$2' >\$f 2>&1 & p=\$!; i=0; while [ ! -s \$f ] && [ \$i -lt 40 ]; do sleep 0.05; i=\$((i + 1)); done; sleep 0.05; kill \$p 2>/dev/null; sleep 0.1; kill -9 \$p 2>/dev/null; head -c 400 \$f; rm -f \$f"; }
 log() { echo "$(date +%T) $*"; }
 
-prev=$(luna luna://com.webos.settingsservice/getSystemSettings '{"category":"sound","keys":["soundOutput","soundOutputDigital"]}')
+prev=$(luna luna://com.webos.settingsservice/getSystemSettings '{"category":"sound","keys":["soundOutput"]}')
 p_out=$(grep -o '"soundOutput":"[^"]*"' <<<"$prev" | cut -d'"' -f4)
-p_dig=$(grep -o '"soundOutputDigital":"[^"]*"' <<<"$prev" | cut -d'"' -f4)
-[[ -n $p_out && -n $p_dig ]] || { echo "could not read the sound settings: $prev" >&2; exit 1; }
+[[ -n $p_out ]] || { echo "could not read the sound settings: $prev" >&2; exit 1; }
 screen_guard=
+digital_ready=
 restore() {
-	# as they are now: a step (digital:...) may have changed them during the playback; not after
-	# each run of a series (TVPLAY_KEEP=1): its caller puts them back at its end
-	local now c_out c_dig
+	# not after each run of a series (TVPLAY_KEEP=1): its caller puts them back at its end
+	local now c_out
+	# stopped during the playback: its next step must not change a setting after this
+	if [[ -n ${player:-} ]] && kill -0 "$player" 2>/dev/null; then
+		tv 'kill $(cat /tmp/tvplay-app.pid) 2>/dev/null' || true
+		luna luna://com.webos.applicationManager/closeByAppId '{"id":"org.earcpass.testplayer"}' >/dev/null || true
+	fi
 	if [[ -z ${TVPLAY_KEEP:-} ]]; then
-		now=$(luna luna://com.webos.settingsservice/getSystemSettings '{"category":"sound","keys":["soundOutput","soundOutputDigital"]}')
-		c_out=$(grep -o '"soundOutput":"[^"]*"' <<<"$now" | cut -d'"' -f4)
-		c_dig=$(grep -o '"soundOutputDigital":"[^"]*"' <<<"$now" | cut -d'"' -f4)
+		if [[ -n $digital_ready ]]; then
+			tv "sh /tmp/tvplay-digital.sh restore ${DIGITAL_RESTORE:-}" || log "WARNING: the digital output was not restored"
+		fi
+		now=$(luna luna://com.webos.settingsservice/getSystemSettings '{"category":"sound","keys":["soundOutput"]}')
+		c_out=$(grep -o '"soundOutput":"[^"]*"' <<<"$now" | cut -d'"' -f4) || true
 		if [[ $c_out != "$p_out" ]]; then
 			luna luna://com.webos.service.apiadapter/audio/changeSoundOutput "{\"output\":\"$p_out\"}" >/dev/null
+			log "restored $p_out"
 		fi
-		if [[ $c_dig != "$p_dig" ]]; then
-			luna luna://com.webos.settingsservice/setSystemSettings "{\"category\":\"sound\",\"settings\":{\"soundOutputDigital\":\"$p_dig\"}}" >/dev/null
-		fi
-		[[ $c_out == "$p_out" && $c_dig == "$p_dig" ]] || log "restored $p_out / $p_dig"
 	fi
 	if [[ -n $screen_guard ]]; then
 		tv 'kill $(cat /tmp/tvplay-screen.pid 2>/dev/null) 2>/dev/null; rm -f /tmp/tvplay-screen.pid'
 	fi
 	luna luna://com.webos.service.tvpower/power/turnOffScreen '{}' >/dev/null
 	log "screen off"
-	tv 'kill $(cat /tmp/tvplay-syslog.pid 2>/dev/null) 2>/dev/null; rm -rf /tmp/tvplay-player /tmp/tvplay-syslog /tmp/tvplay-syslog.pid /tmp/tv-app.py /tmp/tv-app.ipk' || true
+	tv 'kill $(cat /tmp/tvplay-syslog.pid 2>/dev/null) 2>/dev/null; rm -rf /tmp/tvplay-player /tmp/tvplay-syslog /tmp/tvplay-syslog.pid /tmp/tvplay-app.pid /tmp/tv-app.py /tmp/tv-app.ipk' || true
 	# the shared connection stays for the next run of a series (it closes 30 s after its last use)
 	[[ -n ${TVPLAY_KEEP:-} ]] || ssh "${SSHO[@]}" -O exit "root@$host" 2>/dev/null 9>&- || true
 }
@@ -74,10 +79,12 @@ trap 'exit 130' INT TERM   # stopped from outside: still put the settings back
 if [[ $p_out != "$out" || -n ${TVPLAY_REAPPLY:-} ]]; then
 	luna luna://com.webos.service.apiadapter/audio/changeSoundOutput "{\"output\":\"$out\"}" >/dev/null
 fi
-if [[ $p_dig != "$dig" || -n ${TVPLAY_REAPPLY:-} ]]; then
-	luna luna://com.webos.settingsservice/setSystemSettings "{\"category\":\"sound\",\"settings\":{\"soundOutputDigital\":\"$dig\"}}" >/dev/null
+scp -q "${SSHO[@]}" "$HERE/tv-digital.sh" "root@$host:/tmp/tvplay-digital.sh" 9>&-
+digital_ready=1
+if [[ -n $dig ]]; then
+	tv "sh /tmp/tvplay-digital.sh set $dig ${TVPLAY_REAPPLY:+again}"
 fi
-log "sound output $out, digital $dig (was $p_out / $p_dig)"
+log "sound output $out (was $p_out), digital ${dig:-as it is}"
 # the soundbar volume, when it differs; a change of the TV's output changes the soundbar's volume
 # too, so it is set once that has settled
 # the soundbar's Standard sound mode (AI Sound Pro adapts to the content: recordings would differ)
@@ -159,7 +166,7 @@ fi
 # the system log during the playback (it rotates quickly), for the audio service's codec reports
 tv 'kill $(cat /tmp/tvplay-syslog.pid 2>/dev/null) 2>/dev/null; tail -F -n 0 /var/log/messages >/tmp/tvplay-syslog 2>/dev/null </dev/null & echo $! >/tmp/tvplay-syslog.pid'
 echo "player from $(date +%s.%3N)"
-tv "TVPLAY_STEPS=${TVPLAY_STEPS:-} TVPLAY_PAUSED=${TVPLAY_PAUSED:-} python3 /tmp/tv-app.py /tmp/tvplay-player /tmp/tvplay-sample.$ext $secs" | sed 's/^/player: /' &
+tv "echo \$\$ >/tmp/tvplay-app.pid; export TVPLAY_STEPS=${TVPLAY_STEPS:-} TVPLAY_PAUSED=${TVPLAY_PAUSED:-}; exec python3 /tmp/tv-app.py /tmp/tvplay-player /tmp/tvplay-sample.$ext $secs" | sed 's/^/player: /' &
 player=$!
 sleep 8
 tv 'v=$(amixer -c 0 cget name="Sndout EARC Outputtype" | sed -n "s/.*: values=//p"); echo "eARC during playback: $v"
